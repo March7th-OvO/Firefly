@@ -77,6 +77,15 @@ export const friendsConfig: FriendLink[] = [
 		weight: 5,
 		enabled: true,
 	},
+	{
+		title: "Replow的小站",
+		imgurl: "https://cdn.replow.org/media/site/258cdcb7507847d5b1ebf3d9542c7775.png",
+		desc: "一个个人网站",
+		siteurl: "https://www.replow.org/",
+		tags: ["Blog"],
+		weight: 4,
+		enabled: true,
+	},
 ];
 
 // 获取启用的友链并进行排序
