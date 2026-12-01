@@ -68,6 +68,15 @@ export const friendsConfig: FriendLink[] = [
 		weight: 6,
 		enabled: true,
 	},
+	{
+		title: "萌博客",
+		imgurl: "https://moe.blog/content/templates/NULL_Pro/images/tx.jpg",
+		desc: "萌萌的萌博客，欢迎访问！",
+		siteurl: "https://moe.blog",
+		tags: ["Blog"],
+		weight: 5,
+		enabled: true,
+	},
 ];
 
 // 获取启用的友链并进行排序
