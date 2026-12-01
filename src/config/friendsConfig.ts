@@ -104,6 +104,15 @@ export const friendsConfig: FriendLink[] = [
 		weight: 2,
 		enabled: true,
 	},
+	{
+		title: "JustPureH2O",
+		imgurl: "https://justpureh2o.cn/avatar.jpg",
+		desc: "穷方圆平直之情，尽规矩准绳之用",
+		siteurl: "https://justpureh2o.cn/",
+		tags: ["Blog"],
+		weight: 1,
+		enabled: true,
+	},
 ];
 
 // 获取启用的友链并进行排序
