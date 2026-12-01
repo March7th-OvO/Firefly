@@ -18,6 +18,7 @@
 		"new-dynamic": "tsx scripts/new-dynamic.js",
 		"new-d": "tsx scripts/new-dynamic.js",
 		"new-post": "node scripts/new-post.js",
+		"new-friend": "node scripts/add-friend.js",
 		"format": "biome format --write ./src ./scripts",
 		"lint": "biome check --write ./src ./scripts",
 		"preinstall": "npx only-allow pnpm",
