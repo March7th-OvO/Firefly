@@ -22,12 +22,12 @@ export const friendsPageConfig: FriendsPageConfig = {
 	// 远程 FFLink 接口，获取失败时使用下方的静态友链，默认关闭。
 	// 本地开发可在 .env 中设置 REMOTE_FRIEND_LINKS_URL 直接联调
 	remote: {
-		enable: false,
+		enable: true,
 		// 支持任何采用 FFLink 协议的供应商URL
 		url: "https://links.furina.blog/api/v1/links",
 		// 开启后进入页面时可刷新构建快照，缓存有效期以秒为单位
-		dynamic: false,
-		cacheTTL: 300,
+		dynamic: true,
+		cacheTTL: 240,
 	},
 };
 
