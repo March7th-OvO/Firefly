@@ -67,7 +67,7 @@ import { profileConfig } from "@/config/profileConfig";
 | `galleryConfig.ts` | 相册配置（相册列表、瀑布流列宽） |
 | `idCard.ts` | About 页面身份名片文本配置（姓名、状态、字段和标语） |
 | `licenseConfig.ts` | 许可证配置（CC 协议等） |
-| `musicConfig.ts` | 音乐播放器配置（Meting API / 本地音乐、导航栏和侧边栏开关） |
+| `musicConfig.ts` | 音乐播放器配置（Meting API / 本地音乐、导航栏和侧边栏开关、悬浮歌词开关） |
 | `navBarConfig.ts` | 导航栏配置（动态链接、LinkPresets 链接预设、搜索配置） |
 | `pioConfig.ts` | 看板娘配置（Spine 模型、Live2D 模型） |
 | `plantumlConfig.ts` | PlantUML 图表渲染配置 |
