@@ -25,6 +25,9 @@ export const friendsPageConfig: FriendsPageConfig = {
 		enable: false,
 		// 支持任何采用 FFLink 协议的供应商URL
 		url: "https://links.furina.blog/api/v1/links",
+		// 开启后进入页面时可刷新构建快照，缓存有效期以秒为单位
+		dynamic: false,
+		cacheTTL: 300,
 	},
 };
 

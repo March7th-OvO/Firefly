@@ -1,68 +1,58 @@
 import { friendsPageConfig, getEnabledFriends } from "@/config";
-import type { FFLink, FriendLink } from "@/types/friendsConfig";
+import type { FriendLink } from "@/types/friendsConfig";
+import { fetchFFLinks, isHttpUrl, toFriendLinks } from "./fflink";
 
-function isHttpUrl(value: unknown): value is string {
-	return (
-		typeof value === "string" &&
-		/^https?:\/\//i.test(value) &&
-		URL.canParse(value)
-	);
-}
+type FriendsSnapshot = {
+	items: FriendLink[];
+	fetchedAt?: number;
+	refresh?: { url: string; cacheTTL: number; randomizeSort: boolean };
+};
 
-function isFFLink(value: unknown): value is FFLink {
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
-		return false;
-	}
-
-	const link = value as Partial<FFLink>;
-	return (
-		typeof link.title === "string" &&
-		link.title.trim().length > 0 &&
-		isHttpUrl(link.imgurl) &&
-		typeof link.desc === "string" &&
-		link.desc.trim().length > 0 &&
-		isHttpUrl(link.siteurl) &&
-		(link.tags === undefined ||
-			(Array.isArray(link.tags) &&
-				link.tags.every((tag) => typeof tag === "string")))
-	);
-}
-
-export async function resolveFriends(): Promise<FriendLink[]> {
+function getRemoteFriendsUrl(): string {
 	const remote = friendsPageConfig.remote;
-	// 开发时可覆盖远程地址，供本地联调使用。
+	// 开发时可覆盖构建快照的地址，供本地联调使用。
 	const devUrl = import.meta.env.DEV
 		? import.meta.env.REMOTE_FRIEND_LINKS_URL?.trim()
 		: undefined;
-	const url = devUrl || (remote?.enable ? remote.url.trim() : "");
-	if (!url) return getEnabledFriends();
+	return devUrl || (remote?.enable ? remote.url.trim() : "");
+}
+
+export async function resolveFriendsSnapshot(): Promise<FriendsSnapshot> {
+	const remote = friendsPageConfig.remote;
+	const url = getRemoteFriendsUrl();
+	if (!url) return { items: getEnabledFriends() };
+
+	let refresh: FriendsSnapshot["refresh"];
+	if (remote?.enable && remote.dynamic && isHttpUrl(url)) {
+		const endpoint = new URL(url);
+		// 仅向浏览器传递可匿名访问的公开地址。
+		if (!endpoint.username && !endpoint.password) {
+			const ttl = remote.cacheTTL;
+			refresh = {
+				url: endpoint.href,
+				cacheTTL:
+					typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0
+						? ttl
+						: 300,
+				randomizeSort: friendsPageConfig.randomizeSort === true,
+			};
+		}
+	}
 
 	try {
-		const response = await fetch(url, {
-			headers: { Accept: "application/json" },
-			signal: AbortSignal.timeout(5000),
-		});
-		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-		const data: unknown = await response.json();
-		// 校验整批响应，合法的空数组也直接用于渲染。
-		if (!Array.isArray(data) || !data.every(isFFLink)) {
-			throw new Error("Invalid FFLink response");
-		}
-
-		return getEnabledFriends(
-			data.map((link) => ({
-				title: link.title,
-				imgurl: link.imgurl,
-				desc: link.desc,
-				siteurl: link.siteurl,
-				tags: link.tags ?? [],
-				weight: 0,
-				enabled: true,
-			})),
-		);
+		const links = await fetchFFLinks(url);
+		return {
+			items: getEnabledFriends(toFriendLinks(links)),
+			fetchedAt: Date.now(),
+			refresh,
+		};
 	} catch (error) {
 		console.warn("[Remote Friends] Failed to fetch remote links:", error);
-		return getEnabledFriends();
+		return { items: getEnabledFriends(), refresh };
 	}
+}
+
+// 保留只需要友链列表的原有调用方式。
+export async function resolveFriends(): Promise<FriendLink[]> {
+	return (await resolveFriendsSnapshot()).items;
 }

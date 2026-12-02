@@ -15,6 +15,8 @@ export type FFLink = Omit<FriendLink, "weight" | "enabled">;
 export type RemoteFriendsConfig = {
 	enable: boolean; // 是否在页面渲染时请求远程友链
 	url: string; // 返回 FFLink 数组的完整接口地址
+	dynamic?: boolean; // 是否在浏览器中按需更新，默认 false
+	cacheTTL?: number; // 浏览器缓存有效期（秒），默认 300
 };
 
 export type FriendsPageConfig = {
