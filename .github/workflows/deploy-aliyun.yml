@@ -29,7 +29,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 11.22.0
+          # 版本取自 package.json 的 packageManager 字段，避免多处维护
           run_install: false
 
       - name: Install dependencies
