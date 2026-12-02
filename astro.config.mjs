@@ -135,6 +135,9 @@ export default defineConfig({
 			],
 			smoothScrolling: false,
 			cache: true,
+			// 页面动画组件较多（Live2D 看板娘、视频壁纸、波浪特效），CI 慢速环境下
+			// requestIdleCallback 可能被长期饿死导致 swup 永不初始化，改为加载后立即初始化
+			loadOnIdle: false,
 			preload: {
 				hover: true,
 				visible: true,
