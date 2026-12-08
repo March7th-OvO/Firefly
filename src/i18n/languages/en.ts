@@ -83,6 +83,7 @@ export const en: Translation = {
 	[Key.voiceDucking]: "Lower music while speaking",
 	[Key.voiceInterval]: "Random playback interval",
 	[Key.voiceUnavailable]: "Voice playback is unavailable",
+	[Key.voiceInteractionRequired]: "Click the page to play voice audio",
 
 	// Announcement
 	[Key.announcement]: "Announcement",

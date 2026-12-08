@@ -107,6 +107,7 @@ enum I18nKey {
 	voiceDucking = "voiceDucking",
 	voiceInterval = "voiceInterval",
 	voiceUnavailable = "voiceUnavailable",
+	voiceInteractionRequired = "voiceInteractionRequired",
 
 	themeColor = "themeColor",
 
