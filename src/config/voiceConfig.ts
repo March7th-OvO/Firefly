@@ -2,7 +2,7 @@ import type { VoiceConfig } from "@/types/voiceConfig";
 
 export const voiceConfig: VoiceConfig = {
 	// 开启后在播放器中提供角色语音入口，访客的默认状态由 defaultEnabled 控制。
-	enable: false,
+	enable: true,
 	character: {
 		name: "芙宁娜",
 		avatar: "/assets/voice/furina-avatar.png",
