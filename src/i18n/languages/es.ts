@@ -86,6 +86,10 @@ export const es: Translation = {
 	[Key.friends]: "Amigos",
 	[Key.friendsDescription]:
 		"Estos son mis amigos: visita sus sitios y conócelos",
+	[Key.friendsSource]: "Fuente de los enlaces",
+	[Key.friendsSourceLocal]: "Este sitio",
+	[Key.friendsSourceRemote]: "Directorio externo",
+	[Key.friendsBrowseDirectory]: "Explorar FufuLinks",
 	[Key.searchFriends]: "Buscar amigos...",
 	[Key.friendsEmpty]: "Aún no hay amigos.",
 	[Key.booknav]: "Marcadores",

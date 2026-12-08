@@ -5,6 +5,7 @@ import Markdown from "@components/common/Markdown.astro";
 import FriendCard from "@components/friends/FriendCard.astro";
 import { Icon } from "astro-icon/components";
 import { commentConfig, friendsPageConfig, siteConfig } from "@/config";
+import { fufuLinksDirectory } from "@/config/friendsConfig";
 import I18nKey from "@/i18n/i18nKey";
 import { i18n } from "@/i18n/translation";
 import MainGridLayout from "@/layouts/MainGridLayout.astro";
@@ -31,8 +32,8 @@ const isCommentEnabled =
 	commentConfig.type !== "none" &&
 	friendsPageConfig.showComment !== false;
 
-// 解析远程或静态友链，再按页面配置排序
-const { items, fetchedAt, refresh } = await resolveFriendsSnapshot();
+// 解析远程或静态友链及其来源，再按页面配置排序
+const { items, source, fetchedAt, refresh } = await resolveFriendsSnapshot();
 const FriendsContainer = refresh ? "remote-friends" : "div";
 const categoryClass = "category-pill px-3 py-1.5 rounded-full text-sm font-medium transition-colors duration-200";
 const allTags = [...new Set(items.flatMap((item) => item.tags || []))].sort();
@@ -50,6 +51,8 @@ const description =
     <FriendsContainer
       class:list={["card-base z-10 px-9 py-6 relative w-full", { block: refresh }]}
       data-friends-list
+      data-friend-source={source}
+      data-refresh-source={refresh?.source}
       data-remote-url={refresh?.url}
       data-cache-ttl={refresh?.cacheTTL}
       data-snapshot-at={refresh ? fetchedAt : undefined}
@@ -64,6 +67,22 @@ const description =
           <div>
             <h2>{title}</h2>
             {description && <p>{description}</p>}
+            {/* 来源随当前列表更新，目录入口始终可用。 */}
+            <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-(--content-meta)">
+              <span>{i18n(I18nKey.friendsSource)}</span>
+              <span class="friends-source-local">{i18n(I18nKey.friendsSourceLocal)}</span>
+              <span class="friends-source-remote">{i18n(I18nKey.friendsSourceRemote)}</span>
+              <a
+                href={fufuLinksDirectory.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 rounded-md bg-(--btn-regular-bg) px-2 py-1 font-medium text-(--btn-content) transition-colors hover:bg-(--btn-regular-bg-hover) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--primary)"
+              >
+                <span class="friends-source-brand">FufuLinks</span>
+                <span class="friends-source-directory">{i18n(I18nKey.friendsBrowseDirectory)}</span>
+                <Icon name="material-symbols:open-in-new" aria-hidden="true" />
+              </a>
+            </div>
           </div>
         </div>
       </div>

@@ -86,6 +86,10 @@ export const ru: Translation = {
 	[Key.friends]: "Ссылки",
 	[Key.friendsDescription]:
 		"Вот мои друзья, добро пожаловать посетить и общаться друг с другом",
+	[Key.friendsSource]: "Источник ссылок",
+	[Key.friendsSourceLocal]: "Этот сайт",
+	[Key.friendsSourceRemote]: "Внешний каталог",
+	[Key.friendsBrowseDirectory]: "Смотреть FufuLinks",
 	[Key.searchFriends]: "Поиск друзей...",
 	[Key.friendsEmpty]: "Друзей пока нет.",
 	[Key.booknav]: "Каталог закладок",

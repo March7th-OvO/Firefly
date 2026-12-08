@@ -325,6 +325,9 @@ class RemoteFriends extends HTMLElement {
 
 		const randomize = this.hasAttribute("data-randomize-sort");
 		const items = toFriendLinks(links);
+		// 远程快照和本地回退可以有相同的卡片，来源仍需随数据更新。
+		if (this.dataset.refreshSource)
+			this.dataset.friendSource = this.dataset.refreshSource;
 		if (sameCards(grid, items, randomize)) return;
 		if (randomize) items.sort(() => Math.random() - 0.5);
 

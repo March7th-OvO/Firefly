@@ -86,6 +86,10 @@ export const ko: Translation = {
 	[Key.friends]: "친구",
 	[Key.friendsDescription]:
 		"여기는 제 친구들입니다. 방문하여 서로 교류해 보세요",
+	[Key.friendsSource]: "링크 출처",
+	[Key.friendsSourceLocal]: "이 사이트",
+	[Key.friendsSourceRemote]: "외부 디렉터리",
+	[Key.friendsBrowseDirectory]: "FufuLinks 둘러보기",
 	[Key.searchFriends]: "친구 검색...",
 	[Key.friendsEmpty]: "아직 친구가 없습니다.",
 	[Key.booknav]: "북마크 모음",

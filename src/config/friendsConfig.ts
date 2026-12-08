@@ -2,6 +2,12 @@ import type { FriendLink, FriendsPageConfig } from "../types/friendsConfig";
 
 // 可以在src/content/spec/friends.md中编写友链页面下方的自定义内容
 
+// 友链目录和公开接口部署在不同域名，来源入口应指向目录。
+export const fufuLinksDirectory = {
+	url: "https://furina.blog",
+	apiOrigin: "https://links.furina.blog",
+};
+
 // 友链页面配置
 export const friendsPageConfig: FriendsPageConfig = {
 	// 页面标题，如果留空则使用 i18n 中的翻译
@@ -24,7 +30,7 @@ export const friendsPageConfig: FriendsPageConfig = {
 	remote: {
 		enable: true,
 		// 支持任何采用 FFLink 协议的供应商URL
-		url: "https://links.furina.blog/api/v1/links",
+		url: `${fufuLinksDirectory.apiOrigin}/api/v1/links`,
 		// 开启后进入页面时可刷新构建快照，缓存有效期以秒为单位
 		dynamic: true,
 		cacheTTL: 240,

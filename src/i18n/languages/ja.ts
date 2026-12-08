@@ -86,6 +86,10 @@ export const ja: Translation = {
 	[Key.friends]: "友達",
 	[Key.friendsDescription]:
 		"ここは私の友達です、お互いに訪問して交流することを歓迎します",
+	[Key.friendsSource]: "リンクの提供元",
+	[Key.friendsSourceLocal]: "当サイト",
+	[Key.friendsSourceRemote]: "外部ディレクトリ",
+	[Key.friendsBrowseDirectory]: "FufuLinks を見る",
 	[Key.searchFriends]: "友達を検索...",
 	[Key.friendsEmpty]: "まだ友達がいません",
 	[Key.booknav]: "ブックマーク集",
