@@ -28,6 +28,23 @@ export const fontsList: FontDefinition[] = [
 		display: "swap",
 	},
 	{
+		name: "Quicksand",
+		cssVariable: "--font-quicksand",
+		provider: "local",
+		options: {
+			variants: [
+				{
+					// 首页英文标题使用 Fontsource 的拉丁字母 600 字重文件。
+					src: ["./public/assets/fonts/quicksand-latin-600-normal.woff2"],
+					weight: "600",
+					style: "normal",
+				},
+			],
+		},
+		fallbacks: ["sans-serif"],
+		display: "swap",
+	},
+	{
 		name: "Parisienne",
 		cssVariable: "--font-parisienne",
 		provider: "local",
@@ -97,7 +114,7 @@ export const fontsList: FontDefinition[] = [
 export const fontConfig: FontSelectionConfig = {
 	enable: true,
 	selected: ["system"],
-	bannerTitleFont: "--font-google-sans",
+	bannerTitleFont: "--font-quicksand",
 	bannerTitleAccentFont: "--font-parisienne",
 	bannerSubtitleFont: "--font-inter",
 	navbarTitleFont: "",

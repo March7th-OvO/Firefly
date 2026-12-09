@@ -22,7 +22,6 @@ html.is-page-transitioning .banner-home-text-overlay {
 .banner-title {
     text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.7);
     animation: banner-fadeInUp 0.3s ease-out;
-    font-weight: bold;
     /* 防止大字体标题溢出容器 */
     overflow-wrap: break-word;
     word-break: break-word;
@@ -334,14 +333,17 @@ html.is-page-transitioning .banner-home-text-overlay {
     /* 响应式字体大小：取用户配置值与视口宽度10%中的较小值，防止小屏幕溢出 */
     font-size: var(--banner-title-size, 3rem);
     font-size: min(var(--banner-title-size, 3rem), 10vw);
-    /* 独立字体设置，通过 fontConfig.bannerTitleFont 配置 */
+    /* 独立字体通过 fontConfig.bannerTitleFont 配置，字重与本地 Quicksand 文件一致。 */
     font-family: var(--font-banner-title, inherit);
+    font-weight: 600;
 }
 
 /* 站点标题中的强调文字使用独立字体。 */
 .banner-title-accent {
     display: inline-block;
     font-family: var(--font-banner-title-accent, var(--font-banner-title, inherit));
+    /* 略微放大 Parisienne，让手写字与前半段的视觉大小更接近。 */
+    font-size: 1.12em;
     font-weight: 400;
     letter-spacing: 0.01em;
 }
