@@ -1,8 +1,8 @@
-/* 友链页专属：友链卡片网格 */
+/* 友链和工具箱共用卡片网格，窄屏时列宽不超过容器。 */
 
 .friends-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
 	gap: 0.75rem;
 }
 

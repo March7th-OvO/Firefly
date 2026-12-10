@@ -1,0 +1,45 @@
+---
+import { Icon } from "astro-icon/components";
+import FriendCard from "@/components/friends/FriendCard.astro";
+import { fufuLinksDirectory } from "@/config/friendsConfig";
+import { LinkPresets } from "@/config/navBarConfig";
+import MainGridLayout from "@/layouts/MainGridLayout.astro";
+import "@/styles/pages/common.css";
+import "@/styles/pages/friends.css";
+
+const { name: title, icon } = LinkPresets.Toolbox;
+
+// 工具箱维护固定的站点入口，FufuLinks 与友链页共用目录地址。
+const tools = [
+	{
+		title: "FufuLinks",
+		desc: "浏览和申请博客友链",
+		siteurl: fufuLinksDirectory.url,
+		icon: "material-symbols:link-2-rounded",
+	},
+	{
+		title: "FufuMail",
+		desc: "FufuMail邮箱",
+		siteurl: "https://mail.furinafans.com/",
+		icon: "material-symbols:mail-rounded",
+	},
+	{
+		title: "FufuCheck",
+		desc: "中转站掺水检查",
+		siteurl: "https://sandrone.moe/",
+		icon: "material-symbols:fingerprint",
+	},
+];
+---
+
+<MainGridLayout title={title} description="访问 FufuLinks、FufuMail 和 FufuCheck。">
+	<div class="card-base relative z-10 w-full px-5 py-6 sm:px-9">
+		<div class="page-heading mb-4">
+			{icon && <div class="page-icon" aria-hidden="true"><Icon name={icon} /></div>}
+			<h2>{title}</h2>
+		</div>
+		<div class="friends-grid">
+			{tools.map((tool) => <FriendCard item={tool} />)}
+		</div>
+	</div>
+</MainGridLayout>

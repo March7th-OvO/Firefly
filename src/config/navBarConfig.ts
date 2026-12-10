@@ -138,6 +138,9 @@ const getDynamicNavBarConfig = (): NavBarConfig => {
 	// 	icon: "material-symbols:docs",
 	// });
 
+	// 工具箱作为顶级入口，排在导航菜单的最后。
+	links.push(LinkPresets.Toolbox);
+
 	return { links } as NavBarConfig;
 };
 
@@ -254,6 +257,11 @@ export const LinkPresets: Record<string, NavBarLink> = {
 		name: "关于我",
 		url: "/about/",
 		icon: "material-symbols:person",
+	},
+	Toolbox: {
+		name: "芙芙の工具箱",
+		url: "/toolbox/",
+		icon: "material-symbols:home-repair-service-rounded",
 	},
 };
 

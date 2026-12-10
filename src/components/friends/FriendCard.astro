@@ -1,14 +1,16 @@
 ---
 import { Icon } from "astro-icon/components";
-import type { FriendLink } from "@/types/friendsConfig";
+import type { FFLink } from "@/types/friendsConfig";
 
 interface Props {
-	item?: FriendLink;
+	item?: FFLink | (Omit<FFLink, "imgurl"> & { icon: string });
 }
 
 const { item } = Astro.props;
 // 无数据时仅在 <template> 中保留一个可克隆的标签。
 const tags = item ? (item.tags ?? []).slice(0, 3) : [""];
+const icon = item && "icon" in item ? item.icon : undefined;
+const avatar = item && "imgurl" in item ? item.imgurl : undefined;
 ---
 
 <a
@@ -16,7 +18,7 @@ const tags = item ? (item.tags ?? []).slice(0, 3) : [""];
   target="_blank"
   rel="noopener noreferrer"
   data-tags={JSON.stringify(item?.tags ?? [])}
-  class="friend-card group flex items-center gap-3 p-2.5 rounded-xl border border-(--line-divider) hover:border-(--primary) hover:bg-(--card-bg) transition-all duration-300 hover:shadow-lg relative overflow-hidden"
+  class="friend-card group flex items-center gap-3 p-2.5 rounded-xl border border-(--line-divider) hover:border-(--primary) hover:bg-(--card-bg) transition-all duration-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--primary) relative overflow-hidden"
 >
   {/* 背景装饰 - 仅悬停显示 */}
   <div class="absolute inset-0 bg-(--primary) opacity-0 group-hover:opacity-5 transition-opacity duration-300 pointer-events-none" />
@@ -27,14 +29,20 @@ const tags = item ? (item.tags ?? []).slice(0, 3) : [""];
     class="absolute top-3 right-3 text-(--primary) text-lg opacity-0 -translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-300"
   />
 
-  {/* 头像 */}
+  {/* 工具卡片用主题色图标，友链头像及其动态模板继续使用图片。 */}
   <div class="relative w-16 h-16 shrink-0 rounded-xl overflow-hidden bg-zinc-100 dark:bg-zinc-800 border border-black/5 dark:border-white/5 group-hover:scale-105 transition-transform duration-300">
-    <img
-      data-friend-avatar
-      src={item?.imgurl}
-      alt={item?.title ?? ""}
-      class="w-full h-full object-cover"
-    />
+    {icon ? (
+      <div class="grid h-full w-full place-items-center bg-(--btn-regular-bg) text-3xl text-(--btn-content)" aria-hidden="true">
+        <Icon name={icon} />
+      </div>
+    ) : (
+      <img
+        data-friend-avatar
+        src={avatar}
+        alt={item?.title ?? ""}
+        class="w-full h-full object-cover"
+      />
+    )}
   </div>
 
   {/* 内容 */}
@@ -48,7 +56,7 @@ const tags = item ? (item.tags ?? []).slice(0, 3) : [""];
     >{item?.desc}</div>
 
     {/* 标签 */}
-    <div data-friend-badges class="flex flex-wrap gap-1 mt-1">
+    <div data-friend-badges class="flex flex-wrap gap-1 mt-1 empty:hidden">
       {tags.map((tag) => (
         <span class="text-[0.65rem] px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 transition-colors duration-300">{tag}</span>
       ))}
