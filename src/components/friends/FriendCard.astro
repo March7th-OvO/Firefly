@@ -1,12 +1,16 @@
 ---
 import { Icon } from "astro-icon/components";
 import type { FFLink } from "@/types/friendsConfig";
+import { getFriendExitUrl } from "@/utils/friend-exit-url";
 
 interface Props {
 	item?: FFLink | (Omit<FFLink, "imgurl"> & { icon: string });
+	confirmExternal?: boolean;
 }
 
-const { item } = Astro.props;
+const { item, confirmExternal = false } = Astro.props;
+// 常规点击由友链弹窗处理，浏览器原生打开方式仍可进入离站提示页。
+const href = item && (confirmExternal ? getFriendExitUrl(item.siteurl) : item.siteurl);
 // 无数据时仅在 <template> 中保留一个可克隆的标签。
 const tags = item ? (item.tags ?? []).slice(0, 3) : [""];
 const icon = item && "icon" in item ? item.icon : undefined;
@@ -14,9 +18,11 @@ const avatar = item && "imgurl" in item ? item.imgurl : undefined;
 ---
 
 <a
-  href={item?.siteurl}
+  href={href}
   target="_blank"
   rel="noopener noreferrer"
+  data-friend-exit={confirmExternal || undefined}
+  aria-haspopup={confirmExternal ? "dialog" : undefined}
   data-tags={JSON.stringify(item?.tags ?? [])}
   class="friend-card group flex items-center gap-3 p-2.5 rounded-xl border border-(--line-divider) hover:border-(--primary) hover:bg-(--card-bg) transition-all duration-300 hover:shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--primary) relative overflow-hidden"
 >

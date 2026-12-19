@@ -5,6 +5,7 @@ import {
 	isFFLinkArray,
 	toFriendLinks,
 } from "./fflink";
+import { getFriendExitUrl } from "./friend-exit-url";
 
 type CachedLinks = { version: 1; fetchedAt: number; links: FFLink[] };
 type Subscriber = (links: FFLink[]) => void;
@@ -220,7 +221,7 @@ function renderCard(
 	const badgeTemplate = badges?.firstElementChild;
 	const tags = item.tags ?? [];
 
-	card.href = item.siteurl;
+	card.href = getFriendExitUrl(item.siteurl);
 	card.dataset.tags = JSON.stringify(tags);
 	if (avatar) {
 		avatar.src = item.imgurl;
@@ -260,7 +261,7 @@ function sameCards(
 			]),
 	);
 	const updated = items.map(({ siteurl, imgurl, title, desc, tags }) =>
-		JSON.stringify([siteurl, imgurl, title, desc, tags]),
+		JSON.stringify([getFriendExitUrl(siteurl), imgurl, title, desc, tags]),
 	);
 	// 随机排序只在数据发生变化时运行，避免每次刷新打乱原有卡片。
 	if (randomize) {

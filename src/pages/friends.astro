@@ -3,6 +3,7 @@ import { getEntry, render } from "astro:content";
 import Comment from "@components/comment/index.astro";
 import Markdown from "@components/common/Markdown.astro";
 import FriendCard from "@components/friends/FriendCard.astro";
+import FriendExitDialog from "@components/friends/FriendExitDialog.astro";
 import { Icon } from "astro-icon/components";
 import { commentConfig, friendsPageConfig, siteConfig } from "@/config";
 import { fufuLinksDirectory } from "@/config/friendsConfig";
@@ -128,12 +129,12 @@ const description =
             </div>
           )
         }
-        {items.map((item) => <FriendCard item={item} />)}
+        {items.map((item) => <FriendCard item={item} confirmExternal />)}
       </div>
 
       {refresh && (
         <>
-          <template data-friend-card-template><FriendCard /></template>
+          <template data-friend-card-template><FriendCard confirmExternal /></template>
           <template data-friend-tag-template><button type="button" class={categoryClass}></button></template>
         </>
       )}
@@ -143,6 +144,8 @@ const description =
         <Icon name="material-symbols:search-off-rounded" class="text-4xl mb-3" />
         <div class="text-sm">{i18n(I18nKey.searchNoResults)}</div>
       </div>
+
+      <FriendExitDialog />
     </FriendsContainer>
   </div>
 
