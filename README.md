@@ -1,330 +1,141 @@
-
-<img src="./docs/images/1131.png" width = "350" height = "500" alt="Firefly" align=right />
-
 <div align="center">
 
-# 流萤 / Firefly 
-> 一款清新美观的 Astro 静态博客主题模板
-> 
-> ![Node.js >= 22](https://img.shields.io/badge/node.js-%3E%3D22-brightgreen) 
-![pnpm >= 11](https://img.shields.io/badge/pnpm-%3E%3D9-blue)
-![Astro](https://img.shields.io/badge/Astro-7-orange)
-![TypeScript](https://img.shields.io/badge/TypeScript-6-blue)
->
-> [![Stars](https://img.shields.io/github/stars/CuteLeaf/Firefly?style=social)](https://github.com/CuteLeaf/Firefly/stargazers)
-[![Forks](https://img.shields.io/github/forks/CuteLeaf/Firefly?style=social)](https://github.com/CuteLeaf/Firefly/network/members)
-[![Issues](https://img.shields.io/github/issues/CuteLeaf/Firefly)](https://github.com/CuteLeaf/Firefly/issues)
-> 
-> [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Z8Z41NQALY)
->
-> **QQ交流群：[1087127207](https://qm.qq.com/q/ZGsFa8qX2G)**
-> 
-> ![GitHub License](https://img.shields.io/github/license/CuteLeaf/Firefly)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/CuteLeaf/Firefly)
-[![爱发电打赏](https://img.shields.io/badge/爱发电-打赏作者-ff69b4.svg)](https://ifdian.net/a/cuteleaf)
+<img src="https://img.odette.moe/image/furinafans.com/wallpaper/desktop/desktop1.jpg" alt="Furinafans Banner" width="100%" />
+
+<img src="./src/assets/images/avatar.png" alt="HuXiaotao" width="96" />
+
+# 🌊 Furinafans
+
+**胡小桃（HuXiaotao）的个人博客源码仓库**
+
+[![Website](https://img.shields.io/badge/Website-furinafans.com-5b6cff?style=flat-square)](https://furinafans.com)
+[![GitHub](https://img.shields.io/badge/GitHub-March7th--OvO-181717?style=flat-square&logo=github)](https://github.com/March7th-OvO)
+[![Astro](https://img.shields.io/badge/Astro-Firefly-ff5d01?style=flat-square&logo=astro&logoColor=white)](https://github.com/CuteLeaf/Firefly)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](./LICENSE)
+
+*Across the Great Wall, And into the World.*
 
 </div>
 
-
 ---
-📖 README：
-**[简体中文](README.md)** | **[繁體中文](docs/README.zh-TW.md)** | **[English](README.en.md)** | **[日本語](docs/README.ja.md)** | **[한국어](docs/README.ko.md)**
 
-🚀 快速指南：
-[**🖥️在线预览**](https://firefly.cuteleaf.cn/) /
-[**📝使用文档**](https://docs-firefly.cuteleaf.cn/) /
-[**🍀我的博客**](https://blog.cuteleaf.cn) 
+## 👋 关于我
 
-⚡ 静态站点生成: 基于 Astro 的超快加载速度和 SEO 优化
+你好，我是 **胡小桃（HuXiaotao）**，GitHub 上的 [@March7th-OvO](https://github.com/March7th-OvO)。
 
-🎨 现代化设计: 简洁美观的界面，支持自定义主题色
+- 💻 常用技术栈：**Java · Python**，也会折腾前端与博客工程
+- 🌊 芙宁娜粉丝，这个站点的名字和很多小彩蛋都由此而来
+- 📝 在这里记录技术笔记、折腾日志和日常碎碎念
+- 📮 联系方式：[2731607931@qq.com](mailto:2731607931@qq.com)
 
-📱 移动友好: 完美的响应式体验，移动端专项优化
+欢迎访问我的博客：**[furinafans.com](https://furinafans.com)**
 
-🔧 高度可配置: 大部分功能模块均可通过配置文件自定义
+## 🏠 关于本站
 
-<table width="100%" align="center">
+本站基于 [Astro](https://astro.build) 构建，使用 [Firefly](https://github.com/CuteLeaf/Firefly) 主题（Firefly 又基于 [Fuwari](https://github.com/saicaca/fuwari) 二次开发），在 Fork 的基础上做了大量个人定制，并会定期同步上游更新。
+
+### ✨ 本地定制功能
+
+| 功能 | 说明 |
+| :-- | :-- |
+| 🤖 FurinaBot | 芙宁娜 Live2D 看板娘 + AI 助手，可结合当前页面和公开文章回答问题，见 [services/furinabot](./services/furinabot/README.md) |
+| 🔊 角色语音 | 多角色语音播放器，支持独立开关，音频走外部直链（也支持 R2 部署），见 [VOICE-R2.md](./docs/VOICE-R2.md) |
+| 🌌 WebGL 动态壁纸 | 云海列车等 WebGL 场景壁纸，失败时自动回退图片，见 [WEBGL-WALLPAPER.md](./docs/WEBGL-WALLPAPER.md) |
+| 🗂️ 三维文章归档 | 基于 Three.js 的单行三维时间线归档页，见 [ARCHIVE-TIMELINE.md](./docs/ARCHIVE-TIMELINE.md) |
+| 🧰 芙芙の工具箱 | 站内小工具合集页面 `/toolbox/` |
+| 🔗 友链离站确认 | 访问友链前弹出离站确认 |
+| 🌓 暗色模式扩散动画 | 切换亮/暗主题时的圆形扩散过渡 |
+| 📑 Code Groups | 多标签代码块分组，见 [code-groups.md](./docs/code-groups.md) |
+
+### 📸 功能预览
+
+<table width="100%">
   <tr>
-    <td colspan="3" align="center">
-      <img src="./docs/images/1.webp" >
-      <br>横幅模式</td>
-    </td>
+    <td colspan="2" align="center"><img src="./docs/screenshots/webgl-cloud-train-desktop.png" alt="WebGL 云海列车壁纸" /><br />WebGL 云海列车壁纸</td>
   </tr>
   <tr>
-    <td align="center"><img src="./docs/images/3.webp" width="300"><br>透明覆盖模式</td>
-    <td align="center"><img src="./docs/images/2.webp" width="300"><br>全屏壁纸模式</td>
-    <td align="center"><img src="./docs/images/4.webp" width="300"><br>纯色模式</td>
+    <td width="50%" align="center"><img src="./docs/screenshots/archive-desktop.png" alt="三维文章归档" /><br />三维文章归档</td>
+    <td width="50%" align="center"><img src="./docs/screenshots/voice-player-desktop.png" alt="角色语音播放器" /><br />角色语音播放器</td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="./docs/screenshots/archive-transparent-dark.png" alt="归档页暗色透明模式" /><br />归档页 · 暗色透明模式</td>
+    <td width="50%" align="center"><img src="./docs/screenshots/archive-transparent-light.png" alt="归档页亮色透明模式" /><br />归档页 · 亮色透明模式</td>
   </tr>
 </table>
-<img alt="Lighthouse" src="./docs/images/Lighthouse.png" />
 
->[!TIP]
->
->Firefly 是一款基于 Astro 框架和 Fuwari 模板开发的清新美观且现代化个人博客主题模板，专为技术爱好者和内容创作者设计。该主题融合了现代 Web 技术栈，提供了丰富的功能模块和高度可定制的界面，让您能够轻松打造出专业且美观的个人博客网站。
->
->**如果你参考或使用了 Firefly 的组件设计和相关代码，请注明来自 Firefly。**
->
->Firefly 也保留了原版 fuwari 的布局，可根据自己的喜好在配置文件中自由切换。
->
->**更多布局配置及演示请查看：[Firefly 布局系统详解](https://firefly.cuteleaf.cn/posts/guide/firefly-layout-system/)**
->
->Firefly 支持 i18n 多语言 UI，但除了简体中文，其他语言均为 AI 翻译转换，如有错误，欢迎提交 [Pull Request](https://github.com/CuteLeaf/Firefly/pulls) 修正。
+### 🖼️ 站点壁纸
 
-## ✨ 功能特性
+壁纸托管在自有图床 `img.odette.moe`，桌面端与移动端分别轮播，配置见 [backgroundWallpaper.ts](./src/config/backgroundWallpaper.ts)。
 
-### 核心功能
+<table width="100%">
+  <tr>
+    <td width="37%" align="center"><img src="https://img.odette.moe/image/furinafans.com/wallpaper/desktop/desktop3.jpg" alt="desktop3" /></td>
+    <td width="37%" align="center"><img src="https://img.odette.moe/image/furinafans.com/wallpaper/desktop/desktop4.jpg" alt="desktop4" /></td>
+    <td width="26%" rowspan="2" align="center"><img src="https://img.odette.moe/image/furinafans.com/wallpaper/mobile/mobile2.jpg" alt="mobile2" /><br />移动端</td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">桌面端</td>
+  </tr>
+</table>
 
-- [x] **Astro + Tailwind CSS** - 基于现代技术栈的超快静态站点生成
-- [x] **流畅动画** - Swup 页面过渡动画，提供丝滑的浏览体验
-- [x] **响应式设计** - 完美适配桌面端、平板和移动设备
-- [x] **多语言支持** - i18n 国际化，UI 支持简体中文、繁体中文、英文、日文、俄语、韩文、西班牙语
-- [x] **全文搜索** - 基于 Pagefind 的客户端搜索，支持文章内容索引
+### ☁️ 外部资源与对象存储
 
-### 个性化
-- [x] **动态侧边栏** - 支持配置单侧边栏、双侧边栏
-- [x] **文章布局** - 支持配置(单列)列表、网格(多列/瀑布流)布局
-- [x] **字体管理** - 支持自定义字体，丰富的字体选择器
-- [x] **页脚配置** - HTML 内容注入，完全自定义
-- [x] **亮暗色模式** - 支持亮色/暗色/跟随系统三种模式
-- [x] **导航栏自定义** - Logo、标题、链接全面自定义
-- [x] **壁纸模式切换** - 横幅壁纸、全屏壁纸、全屏透明壁纸、纯色背景
-- [x] **主题色自定义** - 360° 色相调节
+| 资源 | 地址 | 用途 | 配置位置 |
+| :-- | :-- | :-- | :-- |
+| 🖼️ 壁纸图床 | `img.odette.moe/image/furinafans.com/wallpaper/` | 桌面 / 移动端轮播壁纸 | [backgroundWallpaper.ts](./src/config/backgroundWallpaper.ts) |
+| 🔊 语音存储 | `audio.fft.tf/voice/` | 角色语音 mp3 直链（可切换为 R2 + manifest） | [voiceConfig.ts](./src/config/voiceConfig.ts)、[VOICE-R2.md](./docs/VOICE-R2.md) |
+| 🐱 Live2D 模型 | `model.hacxy.cn` | 通用 Live2D 看板娘模型 | [pioConfig.ts](./src/config/pioConfig.ts) |
+| 🎵 音乐接口 | `api.i-meto.com` 等 Meting API | 侧边栏音乐播放器 | [musicConfig.ts](./src/config/musicConfig.ts) |
+| 💬 评论脚本 | `cdn.jsdelivr.net` | Twikoo 评论前端 | [commentConfig.ts](./src/config/commentConfig.ts) |
+| 📮 关联站点 | `docs.furinafans.com`、`mail.furinafans.com` | FFLink 友链文档、FufuMail | [friends.mdx](./src/content/spec/friends.mdx)、[toolbox.astro](./src/pages/toolbox.astro) |
 
-如果你有好用的功能和优化，请提交 [Pull Request](https://github.com/CuteLeaf/Firefly/pulls)
+> FurinaBot 的芙宁娜 Live2D 模型放在本地 [`public/furinabot/live2d/Furina/`](./public/furinabot/live2d/Furina/)，不依赖外部存储。
 
-## 🚀 快速开始
+## 🚀 本地运行
 
-### 环境要求
-
-- Node.js ≥ 22
-- pnpm ≥ 11
-
-### 本地开发部署
-
-1. **克隆仓库：**
-   ```bash
-   git clone https://github.com/Cuteleaf/Firefly.git
-   cd Firefly
-   ```
-   
-   **先 [Fork](https://github.com/CuteLeaf/Firefly/fork) 到自己仓库再克隆（推荐），记得先点 Star 再 Fork 哦！**
-
-   ```bash
-   git clone https://github.com/you-github-name/Firefly.git
-   cd Firefly
-   ```
-3. **安装依赖：**
-   ```bash
-   # 如果没有安装 pnpm，先安装
-   npm install -g pnpm
-   
-   # 安装项目依赖
-   pnpm install
-   ```
-
-4. **配置博客：**
-   - 编辑 `src/config/` 目录下的配置文件自定义博客设置
-
-5. **启动开发服务器：**
-   ```bash
-   pnpm dev
-   ```
-   博客将在 `http://localhost:4321` 可用
-
-### 平台托管部署
-- **参考[官方指南](https://docs.astro.build/zh-cn/guides/deploy/)将博客部署至 Vercel, Netlify, Cloudflare Pages, EdgeOne Pages 等。**
-- **Vercel**、**Netlify** 等主流平台自动部署，会根据环境自动选择适配器。
-
-   框架预设： `Astro`
-
-   根目录： `./`
-
-   输出目录： `dist`
-
-   构建命令： `pnpm run build`
-
-   安装命令： `pnpm install`
-
-   [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/CuteLeaf/Firefly&project-name=Firefly&repository-name=Firefly)
-   [![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/CuteLeaf/Firefly)
-
-## 📖 配置说明
-
-> 📚 **详细配置文档**: 查看 [Firefly 使用文档](https://docs-firefly.cuteleaf.cn/) 获取完整的配置指南
-
-### 设置网站语言
-
-要设置博客的默认语言，请编辑 `src/config/siteConfig.ts` 文件：
-
-```typescript
-// 定义站点语言
-const SITE_LANG = "zh_CN";
-```
-
-**支持的语言代码：**
-- `zh_CN` - 简体中文
-- `zh_TW` - 繁体中文
-- `en` - 英文
-- `ja` - 日文
-- `ru` - 俄文
-- `ko` - 韩文
-- `es` - 西班牙文
-
-### 配置文件结构
-
-```
-src/
-├── config/
-│   ├── index.ts                  # 配置索引文件
-│   ├── siteConfig.ts             # 站点基础配置
-│   ├── analyticsConfig.ts        # 统计分析配置
-│   ├── announcementConfig.ts     # 公告配置
-│   ├── backgroundWallpaper.ts    # 背景壁纸配置
-│   ├── commentConfig.ts          # 评论系统配置
-│   ├── coverImageConfig.ts       # 封面图配置
-│   ├── displaySettingsConfig.ts  # 设置面板配置
-│   ├── dynamicConfig.ts          # 动态页面配置
-│   ├── effectsConfig.ts          # 动画特效配置（樱花等）
-│   ├── expressiveCodeConfig.ts   # 代码高亮配置
-│   ├── fontConfig.ts             # 字体配置
-│   ├── FooterConfig.html           # 页脚配置
-│   ├── friendsConfig.ts          # 友链配置
-│   ├── galleryConfig.ts          # 相册配置
-│   ├── licenseConfig.ts          # 许可证配置
-│   ├── musicConfig.ts            # 音乐播放器配置
-│   ├── navBarConfig.ts           # 导航栏配置
-│   ├── pioConfig.ts              # 看板娘配置
-│   ├── mermaidConfig.ts          # Mermaid 图表配置
-│   ├── plantumlConfig.ts         # PlantUML 图表配置
-│   ├── profileConfig.ts          # 用户资料配置
-│   ├── sidebarConfig.ts          # 侧边栏布局配置
-│   └── sponsorConfig.ts          # 打赏配置
-```
-
-## ⚙️ 文章 Frontmatter
-
-```yaml
----
-title: My First Blog Post
-published: 2023-09-09
-description: This is the first post of my new Astro blog.
-image: ./cover.jpg  # 或使用 "api" 来启用随机封面图
-tags: [Foo, Bar]
-category: Front-end
-draft: false
-lang: zh-CN      # 仅当文章语言与 `siteConfig.ts` 中的网站语言不同时需要设置
-pinned: false    # 置顶
-comment: true    # 是否允许评论
----
-```
-
-## 动态
-
-动态文件保存在 `src/content/dynamic/` 中，一个 Markdown 文件对应一条动态。可以使用快捷命令创建：
+环境要求：Node.js ≥ 22、pnpm（项目强制使用 pnpm）。
 
 ```bash
-pnpm new-d 今天心情不错，出去吃了一顿火锅
+git clone https://github.com/March7th-OvO/Firefly.git Furinafans
+cd Furinafans
+pnpm install
+pnpm dev        # http://localhost:4321
 ```
 
-`pnpm new-dynamic <content>` 也可以使用，和 `new-d` 完全等价。
+常用命令：
 
-```yaml
----
-published: 2026-07-15 16:15:29
-pinned: true  # 置顶
-location: China # 位置
----
+| 命令 | 作用 |
+| :-- | :-- |
+| `pnpm dev` | 启动本地开发服务器 |
+| `pnpm check` / `pnpm type-check` | Astro 诊断 / TypeScript 类型检查 |
+| `pnpm lint` / `pnpm format` | Biome 检查 / 格式化 |
+| `pnpm build` | 生成 LQIP、构建站点、FurinaBot 索引、字体子集与 Pagefind 搜索 |
+| `pnpm preview` | 预览构建产物 |
+| `pnpm new-post <name>` | 新建文章 |
+| `pnpm new-d <content>` | 新建一条动态 |
+| `pnpm new-friend` | 添加友链 |
 
-动态内容可以使用 Markdown 语法。
-```
+站点配置集中在 [`src/config`](./src/config)，文章内容位于 [`src/content`](./src/content)。
 
-也支持对接 [Memos](https://www.usememos.com/) 作为数据源，在 `src/config/dynamicConfig.ts` 中配置 `memos` 选项即可实时获取 Memos 动态，支持置顶同步和图片附件展示。详见[动态文档](https://docs-firefly.cuteleaf.cn/zh/guide/dynamic.html)。
+## 🔄 与上游同步
 
-## 🧩 Markdown 扩展语法
+- `origin`：本仓库 [March7th-OvO/Firefly](https://github.com/March7th-OvO/Firefly)
+- `upstream`：主题上游 [CuteLeaf/Firefly](https://github.com/CuteLeaf/Firefly)
 
-除了 Astro 默认支持的 [GitHub Flavored Markdown](https://github.github.com/gfm/) 之外，还包含了一些额外的 Markdown 功能：
-
-- 提醒块（Admonitions） - 支持 GitHub, Obsidian, VitePress, Docusaurus 四种风格主题配置 ([预览和用法](https://firefly.cuteleaf.cn/posts/markdown-extended/))
-- GitHub 仓库卡片 ([预览和用法](https://firefly.cuteleaf.cn/posts/markdown-extended/))
-- 基于 Expressive Code 的增强代码块 ([预览](http://firefly.cuteleaf.cn/posts/code-examples/) / [文档](https://expressive-code.com/))
-
-## 🧞 指令
-
-下列指令均需要在项目根目录执行：
-
-| Command                    | Action                                 |
-| :------------------------- | :------------------------------------- |
-| `pnpm install`             | 安装依赖                               |
-| `pnpm dev`                 | 在 `localhost:4321` 启动本地开发服务器 |
-| `pnpm build`               | 构建网站至 `./dist/`                   |
-| `pnpm preview`             | 本地预览已构建的网站                   |
-| `pnpm check`               | 检查代码中的错误                       |
-| `pnpm format`              | 使用 Biome 格式化您的代码              |
-| `pnpm new-post <filename>` | 创建新文章                             |
-| `pnpm new-d <content>`     | 创建一条动态                           |
-| `pnpm new-dynamic <content>` | 创建一条动态（完整命令）              |
-| `pnpm astro ...`           | 执行 `astro add`, `astro check` 等指令 |
-| `pnpm astro --help`        | 显示 Astro CLI 帮助                    |
+同步原则为“上游结构、本地配置”，详见 [AGENTS.md](./AGENTS.md)。主题本身的使用说明请参考 [Firefly 官方文档](https://docs-firefly.cuteleaf.cn/)。
 
 ## 🙏 致谢
 
-非常感谢 [saicaca](https://github.com/saicaca) 开发的 [fuwari](https://github.com/saicaca/fuwari) 模板，Firefly 就是基于这个模板二次开发
-
-流萤部分相关图片素材版权归游戏 [《崩坏：星穹铁道》](https://sr.mihoyo.com/) 开发商 [米哈游](https://www.mihoyo.com/) 所有
-
-### 技术栈
-
-- [Astro](https://astro.build) 
-- [Tailwind CSS](https://tailwindcss.com) 
-- [Iconify](https://iconify.design)
-
-### 灵感项目
-
-- [fuwari](https://github.com/saicaca/fuwari)
-- [hexo-theme-shoka](https://github.com/amehime/hexo-theme-shoka)
-- [astro-koharu](https://github.com/cosZone/astro-koharu)
-- [Mizuki](https://github.com/matsuzaka-yuki/Mizuki)
-
-### 其他参考
-- 博主`霞葉`的 [Bangumi 收藏](https://kasuha.com/posts/fuwari-enhance-ep2/) 页面组件
-- 哔哩哔哩up主 `公公的日常` 的Q版 [流萤看板娘 Spine 切片数据](https://www.bilibili.com/video/BV1fuVzzdE5y) 
+- [CuteLeaf/Firefly](https://github.com/CuteLeaf/Firefly) —— 本站使用的主题
+- [saicaca/fuwari](https://github.com/saicaca/fuwari) —— Firefly 的原始模板
+- [Astro](https://astro.build)、[Tailwind CSS](https://tailwindcss.com)、[Svelte](https://svelte.dev)、[Iconify](https://iconify.design)、[Pagefind](https://pagefind.app)
+- 芙宁娜等角色相关素材版权归 [米哈游](https://www.mihoyo.com/) 所有
 
 ## 📝 许可协议
 
-本项目遵循 [MIT license](https://mit-license.org/) 开源协议，详细查看 [LICENSE](./LICENSE) 文件
+代码遵循 [MIT License](./LICENSE)，并保留上游版权声明：
 
-最初 Fork 自 [saicaca/fuwari](https://github.com/saicaca/fuwari)，感谢原作者的贡献
-
-**版权声明：**
 - Copyright (c) 2024 [saicaca](https://github.com/saicaca) - [fuwari](https://github.com/saicaca/fuwari)
-- Copyright (c) 2025 [CuteLeaf](https://github.com/CuteLeaf) - [Firefly](https://github.com/CuteLeaf/Firefly) 
+- Copyright (c) 2025 [CuteLeaf](https://github.com/CuteLeaf) - [Firefly](https://github.com/CuteLeaf/Firefly)
 
-根据 MIT 开源协议，你可以自由使用、修改、分发代码，但需保留上述版权声明。
-
-## 🍀 贡献者
-
-感谢以下贡献者对本项目做出的贡献，如有问题或建议，请提交 [Issue](https://github.com/CuteLeaf/Firefly/issues) 或 [Pull Request](https://github.com/CuteLeaf/Firefly/pulls)。
-
-><a href="https://github.com/CuteLeaf/Firefly/graphs/contributors">
->  <img src="https://contrib.rocks/image?repo=CuteLeaf/Firefly" />
-></a>
-
-感谢以下贡献者对原项目 [fuwari](https://github.com/saicaca/fuwari) 做出的贡献，为本项目奠定了基础。
-
-><a href="https://github.com/saicaca/fuwari/graphs/contributors">
->  <img src="https://contrib.rocks/image?repo=saicaca/fuwari" />
-></a>
-
-## ⭐ Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=CuteLeaf/Firefly&type=Date)](https://star-history.com/#CuteLeaf/Firefly&Date)
-
-
-<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
-<!-- prettier-ignore-start -->
-<!-- markdownlint-disable -->
-
-<!-- markdownlint-restore -->
-<!-- prettier-ignore-end -->
-
-<!-- ALL-CONTRIBUTORS-LIST:END -->
+博客文章等原创内容版权归作者本人所有，转载请注明出处。
