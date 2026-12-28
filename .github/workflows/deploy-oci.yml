@@ -1,0 +1,70 @@
+name: Deploy to OCI
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: furinafans-oci-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/master'
+    runs-on: [self-hosted, Linux, ARM64, production]
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Build site
+        run: pnpm run build
+
+      - name: Deploy site
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SITE_ROOT="/var/www/furinafans.com"
+          RELEASE="${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          TARGET="$SITE_ROOT/releases/$RELEASE"
+          NEXT_LINK="$SITE_ROOT/.current-$RELEASE"
+
+          test -s dist/index.html
+
+          mkdir -p "$TARGET"
+
+          rsync -a \
+            --no-owner \
+            --no-group \
+            --chmod=D755,F644 \
+            dist/ "$TARGET/"
+
+          test -s "$TARGET/index.html"
+
+          ln -s "releases/$RELEASE" "$NEXT_LINK"
+          mv -Tf "$NEXT_LINK" "$SITE_ROOT/current"
+
+          echo "Deployed successfully: $RELEASE"
