@@ -1,0 +1,21 @@
+name: Runner Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, ARM64, production]
+
+    steps:
+      - name: Check environment
+        run: |
+          hostname
+          whoami
+          uname -m
+          free -h
+          df -h /
