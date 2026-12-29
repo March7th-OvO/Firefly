@@ -1,6 +1,7 @@
 <script lang="ts">
 import { onMount, tick } from "svelte";
 import {
+	forgetFingerprintHistory,
 	getCachedWhoReport,
 	runWhoAreYouScan,
 	type SnifferItem,
@@ -20,6 +21,8 @@ let detailsExpanded = $state(false);
 let rescanning = $state(false);
 let copiedFp = $state(false);
 let agentBubbleDismissed = $state(false);
+let forgotVisit = $state(false);
+let stabilityExpanded = $state(false);
 
 const aiAgentCaught = $derived(Boolean(report?.aiAgent?.detected));
 
@@ -74,6 +77,7 @@ async function performScan(force = false) {
 			await new Promise((r) => window.setTimeout(r, minDelay - elapsed));
 		}
 		report = res;
+		forgotVisit = false;
 		status = "ready";
 	} finally {
 		rescanning = false;
@@ -165,7 +169,9 @@ async function dismissModal() {
 async function copyFingerprint() {
 	if (!report) return;
 	try {
-		await navigator.clipboard.writeText(report.summary.fingerprint);
+		const id =
+			report.fingerprintCard?.idFormatted || report.summary.fingerprint;
+		await navigator.clipboard.writeText(id);
 		copiedFp = true;
 		window.setTimeout(() => {
 			copiedFp = false;
@@ -173,6 +179,12 @@ async function copyFingerprint() {
 	} catch {
 		// ignore
 	}
+}
+
+function handleForgetVisit() {
+	forgetFingerprintHistory();
+	forgotVisit = true;
+	stabilityExpanded = false;
 }
 
 const groupedItems = $derived.by(() => {
@@ -432,6 +444,108 @@ const groupedItems = $derived.by(() => {
 					</div>
 				</section>
 
+				<!-- 浏览器指纹 ID 卡片（同心圆图腾 + 回访记忆 + 稳定性对比） -->
+				{#if report.fingerprintCard}
+					{@const fpCard = report.fingerprintCard}
+					<section class="furina-section">
+						<div class="furina-fp-card" class:is-rand={fpCard.randomized}>
+							<button
+								type="button"
+								class="furina-fp-forget"
+								title="忘掉上次来访记录"
+								aria-label="忘掉上次来访记录"
+								hidden={forgotVisit}
+								onclick={handleForgetVisit}
+							>
+								✕
+							</button>
+
+							<div class="furina-fp-art-wrap" aria-hidden="true">
+								{#if fpCard.randomized}
+									<div class="furina-fp-rand-disc"></div>
+								{:else}
+									<svg class="furina-fp-art" viewBox="0 0 64 64">
+										<circle cx="32" cy="32" r="2.3" />
+										<path d={fpCard.svgPaths} />
+									</svg>
+								{/if}
+							</div>
+
+							<div class="furina-fp-body">
+								<div class="furina-fp-label-row">
+									<span class="furina-fp-label">浏览器指纹 ID</span>
+									{#if !fpCard.randomized}
+										<button
+											type="button"
+											class="furina-fp-copy-pill"
+											onclick={copyFingerprint}
+										>
+											{copiedFp ? "已复制" : "复制"}
+										</button>
+									{/if}
+								</div>
+
+								<div class="furina-fp-id furina-mono">
+									{fpCard.randomized
+										? "每次都不一样（开了防指纹）"
+										: fpCard.idFormatted}
+								</div>
+
+								<div class="furina-fp-note">{fpCard.note}</div>
+
+								<div class="furina-fp-return">
+									{#if forgotVisit}
+										好啦，芙芙已经乖乖忘掉你上次来过的记录啦。
+									{:else if fpCard.randomized}
+										你的浏览器打乱了绘图指纹，下次再来芙芙就认不出这枚印记咯。
+									{:else if fpCard.hasPrevious}
+										你 {fpCard.previousAgo} 来过，当时你的 IP 在
+										<span class:furina-seg-blur={blurSensitive}>
+											{fpCard.previousWhere}
+										</span>。
+										{#if fpCard.sameAsPrevious}
+											指纹没变：不用 Cookie 芙芙也认出了你。
+										{:else if fpCard.changedLabels.length > 0}
+											这次指纹换了模样（变化项：{fpCard.changedLabels.join("、")}）。
+										{:else}
+											这次指纹和上次有点不一样呢。
+										{/if}
+									{:else}
+										这是芙芙第一次记住这枚指纹，下次再来试试看还能不能一眼认出你哦。
+									{/if}
+								</div>
+							</div>
+						</div>
+
+						{#if !forgotVisit && fpCard.stabilityParts.length > 0}
+							{@const sameCount = fpCard.stabilityParts.filter((p) => p.same).length}
+							<div class="furina-stab-wrap">
+								<button
+									type="button"
+									class="furina-stab-toggle"
+									aria-expanded={stabilityExpanded}
+									onclick={() => (stabilityExpanded = !stabilityExpanded)}
+								>
+									<span>
+										指纹稳定性 · {sameCount}/{fpCard.stabilityParts.length} 项不变
+									</span>
+									<span class="furina-chevron" class:is-open={stabilityExpanded}>▾</span>
+								</button>
+								{#if stabilityExpanded}
+									<div class="furina-stab-grid">
+										{#each fpCard.stabilityParts as part (part.key)}
+											<div class="furina-stab-chip" class:is-diff={!part.same}>
+												<span>{part.label}</span>
+												<strong>{part.same ? "=" : "≠"}</strong>
+											</div>
+										{/each}
+									</div>
+								{/if}
+							</div>
+						{/if}
+					</section>
+				{/if}
+
 				<!-- 关键信息速览 -->
 				<section class="furina-quick-grid">
 					<div class="furina-quick-card">
@@ -465,17 +579,9 @@ const groupedItems = $derived.by(() => {
 					</div>
 
 					<div class="furina-quick-card">
-						<span class="furina-quick-label">综合短指纹</span>
-						<span class="furina-quick-value furina-mono">
-							#{report.summary.fingerprint}
-						</span>
-						<button
-							type="button"
-							class="furina-copy-link"
-							onclick={copyFingerprint}
-						>
-							{copiedFp ? "已复制短指纹" : "点击复制"}
-						</button>
+						<span class="furina-quick-label">时区与语言</span>
+						<span class="furina-quick-value">{report.summary.timezone}</span>
+						<span class="furina-quick-sub">{report.summary.language}</span>
 					</div>
 				</section>
 
@@ -1394,6 +1500,263 @@ const groupedItems = $derived.by(() => {
 		filter: blur(0);
 	}
 
+	/* 浏览器指纹 ID 卡片（复刻原站同心圆图腾与回访记忆） */
+	.furina-fp-card {
+		position: relative;
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		padding: 0.95rem 2.2rem 0.95rem 1rem;
+		border-radius: 1rem;
+		background: linear-gradient(
+			135deg,
+			rgba(240, 249, 255, 0.78),
+			rgba(224, 242, 254, 0.45)
+		);
+		border: 1px solid rgba(56, 189, 248, 0.34);
+	}
+
+	:global(.dark) .furina-fp-card {
+		background: linear-gradient(
+			135deg,
+			rgba(12, 74, 110, 0.28),
+			rgba(30, 41, 59, 0.56)
+		);
+		border-color: rgba(56, 189, 248, 0.28);
+	}
+
+	.furina-fp-forget {
+		position: absolute;
+		top: 0.65rem;
+		right: 0.65rem;
+		width: 1.65rem;
+		height: 1.65rem;
+		border-radius: 9999px;
+		border: 1px solid transparent;
+		background: transparent;
+		color: rgba(15, 23, 42, 0.45);
+		font-size: 0.78rem;
+		cursor: pointer;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		transition: all 0.2s ease;
+	}
+
+	.furina-fp-forget[hidden] {
+		display: none;
+	}
+
+	.furina-fp-forget:hover {
+		color: #0f172a;
+		background: rgba(148, 163, 184, 0.16);
+		border-color: rgba(148, 163, 184, 0.25);
+	}
+
+	:global(.dark) .furina-fp-forget {
+		color: rgba(203, 213, 225, 0.5);
+	}
+
+	:global(.dark) .furina-fp-forget:hover {
+		color: #f8fafc;
+		background: rgba(148, 163, 184, 0.18);
+	}
+
+	.furina-fp-art-wrap {
+		flex: none;
+		width: 60px;
+		height: 60px;
+		display: grid;
+		place-items: center;
+	}
+
+	.furina-fp-art {
+		width: 60px;
+		height: 60px;
+		fill: #0284c7;
+		stroke: #0284c7;
+		stroke-width: 1.75;
+		stroke-linecap: round;
+	}
+
+	:global(.dark) .furina-fp-art {
+		fill: #38bdf8;
+		stroke: #38bdf8;
+	}
+
+	.furina-fp-art path {
+		fill: none;
+	}
+
+	.furina-fp-rand-disc {
+		width: 54px;
+		height: 54px;
+		border-radius: 50%;
+		background: repeating-conic-gradient(
+			rgba(56, 189, 248, 0.32) 0 10deg,
+			transparent 10deg 20deg
+		);
+	}
+
+	.furina-fp-body {
+		min-width: 0;
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 0.16rem;
+	}
+
+	.furina-fp-label-row {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	.furina-fp-label {
+		font-size: 0.74rem;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		color: rgba(15, 23, 42, 0.56);
+	}
+
+	:global(.dark) .furina-fp-label {
+		color: rgba(203, 213, 225, 0.64);
+	}
+
+	.furina-fp-copy-pill {
+		padding: 0.08rem 0.45rem;
+		border-radius: 9999px;
+		border: 1px solid rgba(56, 189, 248, 0.32);
+		background: rgba(56, 189, 248, 0.1);
+		color: #0369a1;
+		font-size: 0.68rem;
+		font-weight: 600;
+		cursor: pointer;
+		transition: background 0.15s ease;
+	}
+
+	.furina-fp-copy-pill:hover {
+		background: rgba(56, 189, 248, 0.2);
+	}
+
+	:global(.dark) .furina-fp-copy-pill {
+		color: #7dd3fc;
+	}
+
+	.furina-fp-id {
+		font-size: 1.18rem;
+		font-weight: 800;
+		letter-spacing: 0.02em;
+		line-height: 1.3;
+		color: #0f172a;
+		overflow-wrap: anywhere;
+	}
+
+	:global(.dark) .furina-fp-id {
+		color: #f8fafc;
+	}
+
+	.furina-fp-card.is-rand .furina-fp-id {
+		font-size: 0.95rem;
+		font-family: inherit;
+	}
+
+	.furina-fp-note {
+		font-size: 0.76rem;
+		color: rgba(15, 23, 42, 0.55);
+	}
+
+	:global(.dark) .furina-fp-note {
+		color: rgba(203, 213, 225, 0.62);
+	}
+
+	.furina-fp-return {
+		margin-top: 0.22rem;
+		font-size: 0.81rem;
+		line-height: 1.5;
+		color: rgba(15, 23, 42, 0.84);
+	}
+
+	:global(.dark) .furina-fp-return {
+		color: rgba(241, 245, 249, 0.88);
+	}
+
+	.furina-stab-wrap {
+		display: flex;
+		flex-direction: column;
+		gap: 0.45rem;
+	}
+
+	.furina-stab-toggle {
+		align-self: flex-start;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		padding: 0.18rem 0.55rem;
+		border: 0;
+		border-radius: 9999px;
+		background: transparent;
+		color: #0369a1;
+		font-size: 0.75rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.furina-stab-toggle:hover {
+		background: rgba(56, 189, 248, 0.1);
+	}
+
+	:global(.dark) .furina-stab-toggle {
+		color: #7dd3fc;
+	}
+
+	.furina-stab-grid {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
+	}
+
+	.furina-stab-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		padding: 0.22rem 0.58rem;
+		border-radius: 9999px;
+		font-size: 0.73rem;
+		background: rgba(16, 185, 129, 0.12);
+		color: #047857;
+		border: 1px solid rgba(16, 185, 129, 0.25);
+	}
+
+	:global(.dark) .furina-stab-chip {
+		color: #6ee7b7;
+		background: rgba(16, 185, 129, 0.15);
+	}
+
+	.furina-stab-chip.is-diff {
+		background: rgba(245, 158, 11, 0.14);
+		color: #b45309;
+		border-color: rgba(245, 158, 11, 0.32);
+	}
+
+	:global(.dark) .furina-stab-chip.is-diff {
+		color: #fcd34d;
+	}
+
+	@media (max-width: 520px) {
+		.furina-fp-card {
+			align-items: flex-start;
+		}
+		.furina-fp-art-wrap,
+		.furina-fp-art {
+			width: 48px;
+			height: 48px;
+		}
+		.furina-fp-id {
+			font-size: 1rem;
+		}
+	}
+
 	/* 速览四宫格 */
 	.furina-quick-grid {
 		display: grid;
@@ -1452,22 +1815,6 @@ const groupedItems = $derived.by(() => {
 
 	.furina-mono {
 		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	}
-
-	.furina-copy-link {
-		align-self: flex-start;
-		margin-top: 0.1rem;
-		padding: 0;
-		border: 0;
-		background: transparent;
-		font-size: 0.73rem;
-		font-weight: 600;
-		color: #0284c7;
-		cursor: pointer;
-	}
-
-	:global(.dark) .furina-copy-link {
-		color: #7dd3fc;
 	}
 
 	/* 矛盾检查列表 */

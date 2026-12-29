@@ -53,6 +53,28 @@ export interface AiAgentDetection {
 	easterEggNote: string;
 }
 
+export interface FingerprintStabilityPart {
+	key: string;
+	label: string;
+	same: boolean;
+}
+
+export interface FingerprintVisitCard {
+	idFormatted: string;
+	fpHex: string;
+	randomized: boolean;
+	note: string;
+	visitCount: number;
+	isFirstVisit: boolean;
+	hasPrevious: boolean;
+	previousAgo: string;
+	previousWhere: string;
+	sameAsPrevious: boolean;
+	changedLabels: string[];
+	stabilityParts: FingerprintStabilityPart[];
+	svgPaths: string;
+}
+
 export interface WhoAreYouReport {
 	timestamp: number;
 	durationMs: number;
@@ -74,13 +96,15 @@ export interface WhoAreYouReport {
 		totalSniffers: number;
 	};
 	aiAgent: AiAgentDetection;
+	fingerprintCard: FingerprintVisitCard;
 	portrait: PortraitSegment[];
 	portraitParagraphs: PortraitParagraph[];
 	contradictions: ContradictionItem[];
 	items: SnifferItem[];
 }
 
-const SESSION_CACHE_KEY = "furina-who-report-v10";
+const SESSION_CACHE_KEY = "furina-who-report-v12";
+const LAST_VISIT_STORAGE_KEY = "furina-who-last-visit-v1";
 let memoryReport: WhoAreYouReport | null = null;
 let inflightPromise: Promise<WhoAreYouReport> | null = null;
 
@@ -221,26 +245,200 @@ function getCountryDisplay(code: string, fallbackName?: string): string {
 	return fallbackName || upper || "未知地区";
 }
 
-async function sha256Short(input: string, len = 10): Promise<string> {
+async function sha256Hex(input: string): Promise<string> {
 	if (typeof crypto !== "undefined" && crypto.subtle) {
 		try {
 			const data = new TextEncoder().encode(input);
 			const buf = await crypto.subtle.digest("SHA-256", data);
-			const hex = Array.from(new Uint8Array(buf))
+			return Array.from(new Uint8Array(buf))
 				.map((b) => b.toString(16).padStart(2, "0"))
 				.join("");
-			return hex.slice(0, len);
 		} catch {
 			// fallback below
 		}
 	}
-	// FNV-1a 32-bit fallback
-	let h = 0x811c9dc5;
-	for (let i = 0; i < input.length; i++) {
-		h ^= input.charCodeAt(i);
-		h = Math.imul(h, 0x01000193);
+	// FNV-1a 扩展至 64 位十六进制作为降级兜底
+	let out = "";
+	for (let round = 0; round < 8; round++) {
+		let h = (0x811c9dc5 ^ (round * 0x9e3779b9)) >>> 0;
+		for (let i = 0; i < input.length; i++) {
+			h ^= input.charCodeAt(i);
+			h = Math.imul(h, 0x01000193);
+		}
+		out += (h >>> 0).toString(16).padStart(8, "0");
 	}
-	return (h >>> 0).toString(16).padStart(8, "0").slice(0, len);
+	return out;
+}
+
+async function sha256Short(input: string, len = 10): Promise<string> {
+	return (await sha256Hex(input)).slice(0, len);
+}
+
+/**
+ * 复刻原版 who-are-you 的同心圆指纹图腾 SVG 路径生成算法（viewBox="0 0 64 64"）
+ */
+function buildFingerprintSvgPaths(hex: string): string {
+	const safeHex = (hex || "").replace(/[^0-9a-f]/gi, "") || "3c2cbe691a3d8e1e";
+	const by = (i: number): number =>
+		Number.parseInt(
+			safeHex.slice((i * 2) % safeHex.length, ((i * 2) % safeHex.length) + 2) ||
+				"7f",
+			16,
+		);
+	const pt = (r: number, deg: number): string => {
+		const rad = ((deg - 90) * Math.PI) / 180;
+		return `${(32 + r * Math.cos(rad)).toFixed(2)} ${(32 + r * Math.sin(rad)).toFixed(2)}`;
+	};
+	let d = "";
+	let k = 0;
+	for (let i = 0; i < 7; i++) {
+		const r = 6 + i * 3.9;
+		const parts = 1 + (by(k++) % 3);
+		const turn = 360 / parts;
+		for (let p = 0; p < parts; p++) {
+			const s = p * turn + (by(k++) / 255) * turn * 0.5;
+			const len = turn * (0.45 + (by(k++) / 255) * 0.45);
+			d += `M${pt(r, s)}A${r} ${r} 0 ${len > 180 ? 1 : 0} 1 ${pt(r, s + len)}`;
+		}
+	}
+	return d;
+}
+
+function formatRelativeAgoZh(ts: number): string {
+	const diffSec = Math.max(1, Math.floor((Date.now() - ts) / 1000));
+	if (diffSec < 60) return `${diffSec} 秒前`;
+	if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+	if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+	if (diffSec < 2592000) return `${Math.floor(diffSec / 86400)} 天前`;
+	if (diffSec < 31536000) return `${Math.floor(diffSec / 2592000)} 个月前`;
+	return `${Math.floor(diffSec / 31536000)} 年前`;
+}
+
+interface StoredVisitSnapshot {
+	at: number;
+	fp: string | null;
+	where: string;
+	count: number;
+	parts: Record<string, string>;
+}
+
+const STABILITY_PART_LABELS: readonly { key: string; label: string }[] = [
+	{ key: "canvas", label: "Canvas" },
+	{ key: "webgl", label: "WebGL / 显卡" },
+	{ key: "audio", label: "音频指纹" },
+	{ key: "fonts", label: "本机字体" },
+	{ key: "screen", label: "屏幕规格" },
+	{ key: "timezone", label: "系统时区" },
+	{ key: "language", label: "浏览器语言" },
+];
+
+export function forgetFingerprintHistory(): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.removeItem(LAST_VISIT_STORAGE_KEY);
+	} catch {
+		// ignore
+	}
+	if (memoryReport?.fingerprintCard) {
+		memoryReport = {
+			...memoryReport,
+			fingerprintCard: {
+				...memoryReport.fingerprintCard,
+				hasPrevious: false,
+				isFirstVisit: true,
+				visitCount: 1,
+				stabilityParts: [],
+			},
+		};
+		try {
+			window.sessionStorage.setItem(
+				SESSION_CACHE_KEY,
+				JSON.stringify(memoryReport),
+			);
+		} catch {
+			// ignore
+		}
+	}
+}
+
+function buildFingerprintVisitCard(params: {
+	fpHex: string;
+	randomized: boolean;
+	where: string;
+	parts: Record<string, string>;
+	persist: boolean;
+}): FingerprintVisitCard {
+	const { fpHex, randomized, where, parts, persist } = params;
+	const idFormatted = `${fpHex.slice(0, 8)} · ${fpHex.slice(8, 16)}`;
+	const svgPaths = randomized ? "" : buildFingerprintSvgPaths(fpHex);
+
+	let last: StoredVisitSnapshot | null = null;
+	if (typeof window !== "undefined") {
+		try {
+			const raw = window.localStorage.getItem(LAST_VISIT_STORAGE_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw) as StoredVisitSnapshot;
+				if (parsed && typeof parsed.at === "number") {
+					last = parsed;
+				}
+			}
+		} catch {
+			// ignore
+		}
+	}
+
+	const nextCount = (last?.count ?? 0) + 1;
+	if (persist && typeof window !== "undefined") {
+		try {
+			const snapshot: StoredVisitSnapshot = {
+				at: Date.now(),
+				fp: randomized ? null : idFormatted,
+				where: where || "未知地点",
+				count: nextCount,
+				parts,
+			};
+			window.localStorage.setItem(
+				LAST_VISIT_STORAGE_KEY,
+				JSON.stringify(snapshot),
+			);
+		} catch {
+			// ignore
+		}
+	}
+
+	const hasPrevious = Boolean(last?.at);
+	const sameAsPrevious = Boolean(
+		hasPrevious && !randomized && last?.fp && last.fp === idFormatted,
+	);
+	const stabilityParts: FingerprintStabilityPart[] =
+		hasPrevious && last?.parts
+			? STABILITY_PART_LABELS.map(({ key, label }) => ({
+					key,
+					label,
+					same: last?.parts[key] === parts[key],
+				}))
+			: [];
+	const changedLabels = stabilityParts
+		.filter((p) => !p.same)
+		.map((p) => p.label);
+
+	return {
+		idFormatted,
+		fpHex,
+		randomized,
+		note: randomized
+			? "你的浏览器每次访问都会把它打乱"
+			: "换网站、开无痕、开 VPN，它都不变",
+		visitCount: nextCount,
+		isFirstVisit: !hasPrevious,
+		hasPrevious,
+		previousAgo: last?.at ? formatRelativeAgoZh(last.at) : "",
+		previousWhere: last?.where || "未知地点",
+		sameAsPrevious,
+		changedLabels,
+		stabilityParts,
+		svgPaths,
+	};
 }
 
 interface NetworkProbeResult {
@@ -2170,7 +2368,8 @@ export async function runWhoAreYouScan(
 			audioHash,
 			fontHash,
 		].join("|");
-		const combinedFingerprint = await sha256Short(combinedSeed, 10);
+		const combinedFpHex = await sha256Hex(combinedSeed);
+		const combinedFingerprint = `${combinedFpHex.slice(0, 8)}·${combinedFpHex.slice(8, 16)}`;
 
 		const colorScheme = window.matchMedia("(prefers-color-scheme: dark)")
 			.matches
@@ -2231,6 +2430,25 @@ export async function runWhoAreYouScan(
 			[countryZh, safeRegion, net.city].filter(Boolean).join(" · ") ||
 			"未知位置";
 		const coordinatesText = formatCoordinates(net.latitude, net.longitude);
+
+		const visitWhere = net.city
+			? `${net.city}，${countryZh}`
+			: countryZh || "未知地点";
+		const fingerprintCard = buildFingerprintVisitCard({
+			fpHex: combinedFpHex,
+			randomized: canvasRes.randomized,
+			where: visitWhere,
+			parts: {
+				canvas: canvasRes.randomized ? "noisy" : canvasRes.hash,
+				webgl: webglHash,
+				audio: audioHash,
+				fonts: fontHash,
+				screen: `${physWidth}x${physHeight}`,
+				timezone,
+				language: languages.join(","),
+			},
+			persist: !isPreview,
+		});
 
 		const contradictions = buildContradictions({
 			net,
@@ -2518,6 +2736,7 @@ export async function runWhoAreYouScan(
 				totalSniffers: items.length,
 			},
 			aiAgent,
+			fingerprintCard,
 			portrait,
 			portraitParagraphs,
 			contradictions,
