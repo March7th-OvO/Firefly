@@ -1,9 +1,11 @@
 <script lang="ts">
 import { onMount, tick } from "svelte";
 import {
+	applyBehaviorToReport,
 	forgetFingerprintHistory,
 	getCachedWhoReport,
 	runWhoAreYouScan,
+	startAgentBehaviorMonitor,
 	type SnifferItem,
 	type WhoAreYouReport,
 } from "@/utils/who-are-you";
@@ -85,16 +87,26 @@ async function performScan(force = false) {
 }
 
 onMount(() => {
+	// 启动实时指针轨迹与点击来源监听（与原版 FP-Agent 行为检测一致）
+	const stopMonitor = startAgentBehaviorMonitor((snap) => {
+		if (!report) return;
+		const wasCaught = report.aiAgent?.detected;
+		report = applyBehaviorToReport(report, snap);
+		if (!wasCaught && report.aiAgent?.detected) {
+			agentBubbleDismissed = false;
+		}
+	});
+
 	const cached = getCachedWhoReport();
 	if (cached) {
 		report = cached;
 		status = "ready";
-		return;
+		return stopMonitor;
 	}
 	// 错开首屏最拥堵的资源下载高峰，让芙芙从容观察，提高首次检测准确率
 	if (document.readyState === "complete") {
 		void performScan(false);
-		return;
+		return stopMonitor;
 	}
 	let started = false;
 	const start = () => {
@@ -105,6 +117,7 @@ onMount(() => {
 	window.addEventListener("load", start, { once: true });
 	const fallbackTimer = window.setTimeout(start, 800);
 	return () => {
+		stopMonitor();
 		window.removeEventListener("load", start);
 		window.clearTimeout(fallbackTimer);
 	};

@@ -42,12 +42,29 @@ export interface PortraitParagraph {
 	segments: PortraitSegment[];
 }
 
+export type AgentBehaviorState =
+	| "waiting"
+	| "touch"
+	| "human"
+	| "agent"
+	| "script";
+
+export interface AgentBehaviorSnapshot {
+	state: AgentBehaviorState;
+	label: string;
+	detail: string;
+	smooth: number;
+	humanClicks: number;
+	jumpClicks: number;
+	untrustedClicks: number;
+}
+
 export interface AiAgentDetection {
 	detected: boolean;
 	name: string;
 	family: string;
 	matchedToken: string;
-	source: "ua" | "brands" | "automation" | "preview" | "none";
+	source: "ua" | "brands" | "automation" | "behavior" | "preview" | "none";
 	signals: string[];
 	bubbleMessage: string;
 	easterEggNote: string;
@@ -103,7 +120,7 @@ export interface WhoAreYouReport {
 	items: SnifferItem[];
 }
 
-const SESSION_CACHE_KEY = "furina-who-report-v13";
+const SESSION_CACHE_KEY = "furina-who-report-v14";
 const LAST_VISIT_STORAGE_KEY = "furina-who-last-visit-v1";
 let memoryReport: WhoAreYouReport | null = null;
 let inflightPromise: Promise<WhoAreYouReport> | null = null;
@@ -1134,19 +1151,296 @@ function getPreviewAgentToken(): string {
 	}
 }
 
-function detectAutomationGlobals(): string[] {
+// 原版 who-are-you (FP-Agent, arXiv 2605.01247) 鼠标轨迹与非可信点击行为监测
+interface BehaviorTracker {
+	started: boolean;
+	moves: [number, number | null][];
+	last: [number, number] | null;
+	smooth: number;
+	human: number;
+	jump: number;
+	untrusted: number;
+	state: AgentBehaviorState | null;
+	listeners: Set<(snap: AgentBehaviorSnapshot) => void>;
+}
+
+const BEHAVIOR_TRACKER: BehaviorTracker = {
+	started: false,
+	moves: [],
+	last: null,
+	smooth: 0,
+	human: 0,
+	jump: 0,
+	untrusted: 0,
+	state: null,
+	listeners: new Set(),
+};
+
+function computeBehaviorState(): AgentBehaviorState {
+	if (BEHAVIOR_TRACKER.untrusted > 0) return "script";
+	if (BEHAVIOR_TRACKER.jump >= 2 && BEHAVIOR_TRACKER.human === 0) {
+		return "agent";
+	}
+	if (BEHAVIOR_TRACKER.human > 0 || BEHAVIOR_TRACKER.smooth >= 30) {
+		return "human";
+	}
+	if (
+		typeof window !== "undefined" &&
+		!window.matchMedia("(any-pointer: fine)").matches
+	) {
+		return "touch";
+	}
+	return "waiting";
+}
+
+export function getAgentBehaviorSnapshot(): AgentBehaviorSnapshot {
+	const state = computeBehaviorState();
+	let label = "等待鼠标移动或点击观察";
+	let detail = "实时监听指针平滑轨迹与点击来源（仅留存内存，不上传）";
+	if (state === "human") {
+		label = "自然人类操作轨迹";
+		detail = `已观测到连续平滑移动 ${BEHAVIOR_TRACKER.smooth} 次 · 人类点击 ${BEHAVIOR_TRACKER.human} 次`;
+	} else if (state === "agent") {
+		label = "疑似 AI 浏览代理（指针瞬移点击）";
+		detail = `检测到 ${BEHAVIOR_TRACKER.jump} 次无前置滑动轨迹的跳跃式点击（距离 ≥ 80px）`;
+	} else if (state === "script") {
+		label = "检测到脚本模拟点击（isTrusted=false）";
+		detail = `捕获到 ${BEHAVIOR_TRACKER.untrusted} 次非浏览器原生触发的合成点击事件`;
+	} else if (state === "touch") {
+		label = "触控交互设备";
+		detail = "未检测到精细鼠标指针，跳过鼠标轨迹判断";
+	}
+	return {
+		state,
+		label,
+		detail,
+		smooth: BEHAVIOR_TRACKER.smooth,
+		humanClicks: BEHAVIOR_TRACKER.human,
+		jumpClicks: BEHAVIOR_TRACKER.jump,
+		untrustedClicks: BEHAVIOR_TRACKER.untrusted,
+	};
+}
+
+function notifyBehaviorListeners(): void {
+	const next = computeBehaviorState();
+	if (next === BEHAVIOR_TRACKER.state) return;
+	BEHAVIOR_TRACKER.state = next;
+	const snap = getAgentBehaviorSnapshot();
+	for (const cb of BEHAVIOR_TRACKER.listeners) {
+		try {
+			cb(snap);
+		} catch {
+			// ignore listener errors
+		}
+	}
+}
+
+export function startAgentBehaviorMonitor(
+	onChange?: (snap: AgentBehaviorSnapshot) => void,
+): () => void {
+	if (typeof window === "undefined") return () => {};
+	if (onChange) {
+		BEHAVIOR_TRACKER.listeners.add(onChange);
+	}
+	if (!BEHAVIOR_TRACKER.started) {
+		BEHAVIOR_TRACKER.started = true;
+		BEHAVIOR_TRACKER.state = computeBehaviorState();
+
+		window.addEventListener(
+			"mousemove",
+			(e: MouseEvent) => {
+				if (!e.isTrusted) return;
+				const d = BEHAVIOR_TRACKER.last
+					? Math.hypot(
+							e.clientX - BEHAVIOR_TRACKER.last[0],
+							e.clientY - BEHAVIOR_TRACKER.last[1],
+						)
+					: null;
+				BEHAVIOR_TRACKER.moves.push([e.timeStamp, d]);
+				if (BEHAVIOR_TRACKER.moves.length > 40) {
+					BEHAVIOR_TRACKER.moves.shift();
+				}
+				if (d !== null && d < 60) {
+					BEHAVIOR_TRACKER.smooth++;
+				}
+				BEHAVIOR_TRACKER.last = [e.clientX, e.clientY];
+				if (BEHAVIOR_TRACKER.smooth === 30) {
+					notifyBehaviorListeners();
+				}
+			},
+			{ capture: true, passive: true },
+		);
+
+		window.addEventListener(
+			"pointerdown",
+			(e: PointerEvent) => {
+				if (!e.isTrusted || e.pointerType !== "mouse" || e.button !== 0) {
+					return;
+				}
+				const recent = BEHAVIOR_TRACKER.moves.filter(
+					([at]) => e.timeStamp - at < 300,
+				);
+				if (recent.length >= 4) {
+					BEHAVIOR_TRACKER.human++;
+				} else if (
+					recent.length > 0 &&
+					(recent[0][1] === null || recent[0][1] >= 80)
+				) {
+					BEHAVIOR_TRACKER.jump++;
+				}
+				notifyBehaviorListeners();
+			},
+			{ capture: true, passive: true },
+		);
+
+		window.addEventListener(
+			"click",
+			(e: MouseEvent) => {
+				if (!e.isTrusted) {
+					BEHAVIOR_TRACKER.untrusted++;
+					notifyBehaviorListeners();
+				}
+			},
+			{ capture: true, passive: true },
+		);
+	}
+
+	return () => {
+		if (onChange) {
+			BEHAVIOR_TRACKER.listeners.delete(onChange);
+		}
+	};
+}
+
+export function applyBehaviorToReport(
+	report: WhoAreYouReport,
+	snap: AgentBehaviorSnapshot,
+): WhoAreYouReport {
+	const nextItems = report.items.map((item) =>
+		item.id === "behavior"
+			? { ...item, value: snap.label, detail: snap.detail }
+			: item,
+	);
+
+	let nextAiAgent = report.aiAgent;
+	let nextContradictions = report.contradictions;
+
+	const isSuspicious = snap.state === "agent" || snap.state === "script";
+	if (isSuspicious) {
+		const signalText =
+			snap.state === "script"
+				? `非可信脚本点击 ×${snap.untrustedClicks}`
+				: `指针瞬移点击 ×${snap.jumpClicks}`;
+		if (!nextAiAgent.detected) {
+			const agentName =
+				snap.state === "script" ? "匿名脚本操控者" : "无轨迹 AI 浏览代理";
+			const copy = buildAgentEasterEgg(agentName, "automation", signalText);
+			nextAiAgent = {
+				detected: true,
+				name: agentName,
+				family: "automation",
+				matchedToken: signalText,
+				source: "behavior",
+				signals: [signalText],
+				...copy,
+			};
+		} else if (!nextAiAgent.signals.includes(signalText)) {
+			nextAiAgent = {
+				...nextAiAgent,
+				signals: [...nextAiAgent.signals, signalText],
+			};
+		}
+
+		const hasBehaviorCheck = nextContradictions.some(
+			(c) => c.id === "agent-behavior",
+		);
+		if (!hasBehaviorCheck) {
+			const filtered = nextContradictions.filter(
+				(c) => c.id !== "all-consistent",
+			);
+			nextContradictions = [
+				{
+					id: "agent-behavior",
+					title:
+						snap.state === "script"
+							? "当场抓到脚本模拟点击"
+							: "当场抓到指针瞬移点击（疑似 AI 代理）",
+					detail:
+						snap.state === "script"
+							? `${snap.detail}。哪怕没改 UA，假装真人点按钮也逃不过芙芙的眼睛哦～`
+							: `${snap.detail}。没有鼠标滑过去的轨迹就直接瞬移点按钮，像极了 AI 浏览代理的操作手法呢！`,
+					severity: "warn",
+				},
+				...filtered,
+			];
+		}
+	}
+
+	const finalItems = nextItems.map((item) =>
+		item.id === "automation"
+			? {
+					...item,
+					value: nextAiAgent.detected
+						? `已当场捕获：${nextAiAgent.name}（${nextAiAgent.matchedToken}）`
+						: "未检出（正常人类访客）",
+					detail:
+						nextAiAgent.signals.length > 0
+							? nextAiAgent.signals.join(" · ")
+							: undefined,
+				}
+			: item,
+	);
+
+	const warnCount = nextContradictions.filter(
+		(c) => c.severity === "warn",
+	).length;
+
+	return {
+		...report,
+		aiAgent: nextAiAgent,
+		contradictions: nextContradictions,
+		items: finalItems,
+		summary: {
+			...report.summary,
+			contradictionCount: warnCount,
+		},
+	};
+}
+
+function detectAutomationGlobals(ua: string): string[] {
 	const signals: string[] = [];
 	if (navigator.webdriver) signals.push("navigator.webdriver=true");
+
 	const win = window as unknown as Record<string, unknown>;
-	if (win.__playwright__binding__ || win.__pwInitScripts) {
-		signals.push("Playwright 运行时注入");
+	// 对齐原版 autoTraces()：无头浏览器组合判定（避免单看 outerWidth=0 误伤最小化窗口）
+	const chromeUA = /Chrome\/|Chromium\/|Edg\//.test(ua) && !/Android/.test(ua);
+	const headlessUA = /HeadlessChrome/i.test(ua);
+	const noLangs = !(navigator.languages || []).length;
+	const noChrome = chromeUA && !/OPR\//.test(ua) && !win.chrome;
+	if (headlessUA) {
+		signals.push("UA 含 HeadlessChrome");
+	} else if (noLangs && noChrome) {
+		signals.push("无头 Chromium 特征（无语言列表且缺 window.chrome）");
 	}
-	if (win.domAutomation || win.domAutomationController) {
-		signals.push("Chromium domAutomation");
+
+	// 扫描 window 注入的自动化驱动变量（对齐原版）
+	const driverGlobalRe =
+		/^(?:cdc_|__playwright|__pwInitScripts|__puppeteer|__nightmare|callPhantom|_phantom|domAutomation|_selenium)/;
+	try {
+		const hitGlobals = Object.keys(win).filter((k) => driverGlobalRe.test(k));
+		if (hitGlobals.length > 0) {
+			signals.push(`驱动注入变量：${hitGlobals.slice(0, 3).join(", ")}`);
+		}
+	} catch {
+		// ignore
 	}
-	if (win._phantom || win.callPhantom) {
-		signals.push("PhantomJS 运行时");
+
+	// Electron 宿主检测
+	const proc = win.process as { versions?: { electron?: string } } | undefined;
+	if (proc?.versions?.electron) {
+		signals.push(`Electron 宿主 v${proc.versions.electron}`);
 	}
+
 	try {
 		const docKeys = Object.keys(document);
 		if (docKeys.some((k) => /^\$(?:cdc|wdc)_/.test(k))) {
@@ -1162,7 +1456,13 @@ function detectAiAgent(
 	ua: string,
 	brands: readonly string[] = [],
 ): AiAgentDetection {
-	const signals = detectAutomationGlobals();
+	const signals = detectAutomationGlobals(ua);
+	const behavior = getAgentBehaviorSnapshot();
+	if (behavior.state === "script") {
+		signals.push(`非可信脚本点击 ×${behavior.untrustedClicks}`);
+	} else if (behavior.state === "agent") {
+		signals.push(`指针瞬移点击 ×${behavior.jumpClicks}`);
+	}
 
 	// 本地调试预览模式：URL 带 ?who_agent=Google-Agent / Muse / ChatGPT-User 可直接体验彩蛋
 	const previewToken = getPreviewAgentToken();
@@ -1258,19 +1558,23 @@ function detectAiAgent(
 		};
 	}
 
-	// 3. 纯自动化驱动痕迹（未自报名字但带着 webdriver / Playwright / CDP 痕迹）
+	// 3. 纯自动化驱动痕迹或指针/点击异常行为（未自报名字但带着 webdriver / 无头 / 瞬移点击痕迹）
 	if (signals.length > 0) {
-		const copy = buildAgentEasterEgg(
-			"匿名自动化小爬虫",
-			"automation",
-			signals[0],
-		);
+		const isBehaviorOnly =
+			(behavior.state === "agent" || behavior.state === "script") &&
+			signals.length === 1;
+		const agentName = isBehaviorOnly
+			? behavior.state === "script"
+				? "匿名脚本操控者"
+				: "无轨迹 AI 浏览代理"
+			: "匿名自动化小爬虫";
+		const copy = buildAgentEasterEgg(agentName, "automation", signals[0]);
 		return {
 			detected: true,
-			name: "匿名自动化小爬虫",
+			name: agentName,
 			family: "automation",
 			matchedToken: signals[0],
-			source: "automation",
+			source: isBehaviorOnly ? "behavior" : "automation",
 			signals,
 			...copy,
 		};
@@ -1802,31 +2106,39 @@ async function probeHeadReachable(
 
 /**
  * 与原版 who-are-you 一致的双诱饵广告拦截检测：
- * 1) DOM 诱饵（等 120ms 给拦截扩展注入隐藏样式）
+ * 1) 优先复用静态预置的 #ad-slot 诱饵（不存在时动态创建兜底），等 120ms 给拦截扩展注入隐藏样式
  * 2) 网络对照诱饵（pagead2.googlesyndication.com vs www.google.com/generate_204）
  */
 async function probeAdBlocker(): Promise<AdBlockProbeResult> {
 	let domHidden = false;
-	let bait: HTMLDivElement | null = null;
+	let dynamicBait: HTMLDivElement | null = null;
 	try {
-		bait = document.createElement("div");
-		bait.id = "ad-slot";
-		bait.className = "adsbox ad-banner ad-placement pub_300x250 text-ad";
-		bait.setAttribute("aria-hidden", "true");
-		bait.style.cssText =
-			"position:fixed;left:-9999px;top:0;width:16px;height:16px;pointer-events:none;opacity:0;";
-		document.body.appendChild(bait);
+		const staticBait = document.getElementById("ad-slot");
+		let target: HTMLElement | null = staticBait;
+		if (!target) {
+			dynamicBait = document.createElement("div");
+			dynamicBait.id = "ad-slot";
+			dynamicBait.className =
+				"adsbox ad-banner ad-placement pub_300x250 text-ad";
+			dynamicBait.setAttribute("aria-hidden", "true");
+			dynamicBait.style.cssText =
+				"position:fixed;left:-9999px;top:0;width:16px;height:16px;pointer-events:none;opacity:0;";
+			document.body.appendChild(dynamicBait);
+			target = dynamicBait;
+		}
 		await new Promise((r) => window.setTimeout(r, 120));
-		const cs = window.getComputedStyle(bait);
+		const cs = window.getComputedStyle(target);
+		const rect = target.getBoundingClientRect();
 		domHidden =
-			!bait.isConnected ||
-			bait.offsetHeight === 0 ||
+			!target.isConnected ||
+			target.offsetHeight === 0 ||
+			rect.height === 0 ||
 			cs.display === "none" ||
 			cs.visibility === "hidden";
 	} catch {
 		domHidden = false;
 	} finally {
-		bait?.remove();
+		dynamicBait?.remove();
 	}
 
 	if (domHidden) {
@@ -2632,6 +2944,7 @@ export async function runWhoAreYouScan(
 
 		const { os, browser, deviceType } = parseBrowserAndOs(ua, hiOs);
 		const fonts = probeFonts(os);
+		const behaviorSnap = getAgentBehaviorSnapshot();
 		const aiAgent = detectAiAgent(ua, hiOs.brands || []);
 
 		const webglHash = await sha256Short(webgl.hashInput, 10);
@@ -2905,6 +3218,13 @@ export async function runWhoAreYouScan(
 					: "未检出（正常人类访客）",
 				detail:
 					aiAgent.signals.length > 0 ? aiAgent.signals.join(" · ") : undefined,
+			},
+			{
+				id: "behavior",
+				category: "browser",
+				label: "指针与交互行为",
+				value: behaviorSnap.label,
+				detail: behaviorSnap.detail,
 			},
 
 			// 图形与指纹
