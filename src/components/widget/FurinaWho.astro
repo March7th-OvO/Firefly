@@ -1,0 +1,16 @@
+---
+import FurinaWhoCapsule from "@/components/widget/FurinaWhoCapsule.svelte";
+import type { WidgetComponentConfig } from "@/types/config";
+
+interface Props {
+	class?: string;
+	style?: string;
+	widgetConfig?: WidgetComponentConfig;
+}
+
+const { class: className, style } = Astro.props;
+---
+
+<div id="furina-who-widget" class:list={[className]} style={style}>
+	<FurinaWhoCapsule client:load />
+</div>

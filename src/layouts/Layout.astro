@@ -42,6 +42,7 @@ import { getAuthorAvatarUrl, getSiteLogo } from "@/utils/schema-image";
 import { buildSiteGraph, toAbsoluteUrl } from "@/utils/schema-utils";
 import { getOgLocale } from "@/utils/site-config-utils";
 import { getCanonicalUrl, url } from "@/utils/url-utils";
+import FurinaWho from "@/components/widget/FurinaWho.astro";
 import FurinaBotIntegration from "../../services/furinabot/web/FurinaBotIntegration.astro";
 
 import "@/styles/main.css";
@@ -571,6 +572,9 @@ const ogImageAlt = propsOgImageAlt ?? pageTitle;
 
     <!-- FurinaBot 的模型与聊天 UI 由服务目录统一挂载。 -->
     <FurinaBotIntegration />
+
+    <!-- 芙芙元素视野：左下角固定悬浮胶囊，与右侧 Live2D 对称 -->
+    <FurinaWho />
 
     <!-- 播放器视图脚本：必须在 <slot /> 之后（解析到它时所有 widget 的 DOM 要已存在），
          且在 MusicManager 之后（swup 重跑按文档顺序，window.__fireflyMusic 得先就位） -->

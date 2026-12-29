@@ -1,0 +1,2140 @@
+/**
+ * 芙芙隐私与指纹自检引擎（纯前端实现）
+ * 参考 yt1988/who-are-you (MIT) 的核心嗅探与矛盾推理思路，
+ * 零权限弹窗、并行探测、带超时保护与会话级缓存。
+ */
+
+export type CheckSeverity = "ok" | "warn" | "info";
+
+export interface SnifferItem {
+	id: string;
+	category:
+		| "network"
+		| "location"
+		| "device"
+		| "browser"
+		| "fingerprint"
+		| "fonts"
+		| "preferences";
+	label: string;
+	value: string;
+	detail?: string;
+	sensitive?: boolean;
+}
+
+export interface ContradictionItem {
+	id: string;
+	title: string;
+	detail: string;
+	severity: CheckSeverity;
+}
+
+export interface PortraitSegment {
+	text: string;
+	highlight?: boolean;
+	sensitive?: boolean;
+	href?: string;
+	flagCode?: string;
+}
+
+export interface PortraitParagraph {
+	emphasis?: "warn";
+	segments: PortraitSegment[];
+}
+
+export interface WhoAreYouReport {
+	timestamp: number;
+	durationMs: number;
+	summary: {
+		ip: string;
+		location: string;
+		coordinates: string;
+		isp: string;
+		countryCode: string;
+		timezone: string;
+		language: string;
+		os: string;
+		browser: string;
+		engine: string;
+		gpu: string;
+		screen: string;
+		fingerprint: string;
+		contradictionCount: number;
+		totalSniffers: number;
+	};
+	portrait: PortraitSegment[];
+	portraitParagraphs: PortraitParagraph[];
+	contradictions: ContradictionItem[];
+	items: SnifferItem[];
+}
+
+const SESSION_CACHE_KEY = "furina-who-report-v9";
+let memoryReport: WhoAreYouReport | null = null;
+let inflightPromise: Promise<WhoAreYouReport> | null = null;
+
+const DATACENTER_KEYWORDS = [
+	"amazon",
+	"aws",
+	"google cloud",
+	"microsoft",
+	"azure",
+	"cloudflare",
+	"digitalocean",
+	"vultr",
+	"choopa",
+	"linode",
+	"akamai",
+	"ovh",
+	"hetzner",
+	"alibaba",
+	"tencent",
+	"oracle",
+	"bandwagon",
+	"it7",
+	"dmit",
+	"misaka",
+	"xtom",
+	"m247",
+	"datacamp",
+	"cdn77",
+	"hostinger",
+	"contabo",
+	"leaseweb",
+	"zenlayer",
+	"cogent",
+	"psychz",
+	"racknerd",
+	"colocrossing",
+	"buyvm",
+	"frantech",
+	"scaleway",
+	"upcloud",
+	"kamatera",
+	"fastly",
+	"fly.io",
+	"hetzner",
+];
+
+const TZ_COUNTRY_HINTS: Record<string, string[]> = {
+	"Asia/Shanghai": ["CN"],
+	"Asia/Chongqing": ["CN"],
+	"Asia/Harbin": ["CN"],
+	"Asia/Urumqi": ["CN"],
+	"Asia/Hong_Kong": ["HK"],
+	"Asia/Macau": ["MO"],
+	"Asia/Taipei": ["TW"],
+	"Asia/Tokyo": ["JP"],
+	"Asia/Seoul": ["KR"],
+	"Asia/Singapore": ["SG"],
+	"Asia/Bangkok": ["TH"],
+	"Asia/Kuala_Lumpur": ["MY"],
+	"Asia/Jakarta": ["ID"],
+	"Asia/Manila": ["PH"],
+	"Asia/Kolkata": ["IN"],
+	"Asia/Dubai": ["AE"],
+	"Europe/London": ["GB"],
+	"Europe/Paris": ["FR"],
+	"Europe/Berlin": ["DE"],
+	"Europe/Amsterdam": ["NL"],
+	"Europe/Moscow": ["RU"],
+	"Europe/Zurich": ["CH"],
+	"Europe/Stockholm": ["SE"],
+	"Europe/Madrid": ["ES"],
+	"Europe/Rome": ["IT"],
+	"America/New_York": ["US"],
+	"America/Chicago": ["US"],
+	"America/Denver": ["US"],
+	"America/Los_Angeles": ["US"],
+	"America/Phoenix": ["US"],
+	"America/Toronto": ["CA"],
+	"America/Vancouver": ["CA"],
+	"America/Sao_Paulo": ["BR"],
+	"Australia/Sydney": ["AU"],
+	"Australia/Melbourne": ["AU"],
+	"Pacific/Auckland": ["NZ"],
+};
+
+const COUNTRY_NAMES_ZH: Record<string, string> = {
+	CN: "中国大陆",
+	HK: "中国香港",
+	MO: "中国澳门",
+	TW: "中国台湾",
+	JP: "日本",
+	KR: "韩国",
+	SG: "新加坡",
+	US: "美国",
+	GB: "英国",
+	DE: "德国",
+	FR: "法国",
+	NL: "荷兰",
+	CA: "加拿大",
+	AU: "澳大利亚",
+	RU: "俄罗斯",
+	IN: "印度",
+	TH: "泰国",
+	MY: "马来西亚",
+	VN: "越南",
+	ID: "印度尼西亚",
+	PH: "菲律宾",
+	CH: "瑞士",
+	SE: "瑞典",
+	IT: "意大利",
+	ES: "西班牙",
+	BR: "巴西",
+	NZ: "新西兰",
+	AE: "阿联酋",
+};
+
+function normalizeFlagCode(code?: string): string | undefined {
+	if (!code) return undefined;
+	const upper = code.trim().toUpperCase();
+	if (!/^[A-Z]{2}$/.test(upper)) return undefined;
+	// 中国台湾地区不展示单独旗帜，统一使用 CN
+	if (upper === "TW") return "CN";
+	return upper;
+}
+
+function getCountryDisplay(code: string, fallbackName?: string): string {
+	const upper = code.toUpperCase();
+	if (COUNTRY_NAMES_ZH[upper]) return COUNTRY_NAMES_ZH[upper];
+	if (typeof Intl !== "undefined" && "DisplayNames" in Intl && upper) {
+		try {
+			const dn = new Intl.DisplayNames(["zh-CN"], { type: "region" });
+			const resolved = dn.of(upper);
+			if (resolved && resolved !== upper) return resolved;
+		} catch {
+			// ignore
+		}
+	}
+	return fallbackName || upper || "未知地区";
+}
+
+async function sha256Short(input: string, len = 10): Promise<string> {
+	if (typeof crypto !== "undefined" && crypto.subtle) {
+		try {
+			const data = new TextEncoder().encode(input);
+			const buf = await crypto.subtle.digest("SHA-256", data);
+			const hex = Array.from(new Uint8Array(buf))
+				.map((b) => b.toString(16).padStart(2, "0"))
+				.join("");
+			return hex.slice(0, len);
+		} catch {
+			// fallback below
+		}
+	}
+	// FNV-1a 32-bit fallback
+	let h = 0x811c9dc5;
+	for (let i = 0; i < input.length; i++) {
+		h ^= input.charCodeAt(i);
+		h = Math.imul(h, 0x01000193);
+	}
+	return (h >>> 0).toString(16).padStart(8, "0").slice(0, len);
+}
+
+interface NetworkProbeResult {
+	ip: string;
+	countryCode: string;
+	countryName: string;
+	region: string;
+	city: string;
+	latitude: number | null;
+	longitude: number | null;
+	isp: string;
+	asn: string;
+	cfColo: string;
+	cfTls: string;
+	cfHttp: string;
+	cfWarp: string;
+	source: string;
+}
+
+function parseCoord(value: unknown): number | null {
+	if (typeof value === "number" && Number.isFinite(value)) return value;
+	if (typeof value === "string" && value.trim() !== "") {
+		const n = Number(value);
+		if (Number.isFinite(n)) return n;
+	}
+	return null;
+}
+
+function formatCoordinates(lat: number | null, lon: number | null): string {
+	if (lat === null || lon === null) return "";
+	const latDir = lat >= 0 ? "N" : "S";
+	const lonDir = lon >= 0 ? "E" : "W";
+	return `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lon).toFixed(4)}° ${lonDir}`;
+}
+
+async function fetchWithTimeout(
+	url: string,
+	timeoutMs = 10000,
+): Promise<Response> {
+	const controller = new AbortController();
+	const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		return await fetch(url, {
+			signal: controller.signal,
+			cache: "no-store",
+			credentials: "omit",
+		});
+	} finally {
+		window.clearTimeout(timer);
+	}
+}
+
+async function fetchCfTraceUrl(
+	url: string,
+	timeoutMs = 10000,
+): Promise<Record<string, string>> {
+	try {
+		const res = await fetchWithTimeout(url, timeoutMs);
+		if (!res.ok) return {};
+		const text = await res.text();
+		const map: Record<string, string> = {};
+		for (const line of text.split("\n")) {
+			const idx = line.indexOf("=");
+			if (idx > 0) {
+				map[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+			}
+		}
+		return map;
+	} catch {
+		return {};
+	}
+}
+
+async function probeCloudflareTrace(): Promise<Record<string, string>> {
+	const primary = await fetchCfTraceUrl(
+		"https://www.cloudflare.com/cdn-cgi/trace",
+		10000,
+	);
+	if (primary.ip || primary.loc) return primary;
+	return await fetchCfTraceUrl("https://1.1.1.1/cdn-cgi/trace", 8000);
+}
+
+async function probeIpSb(): Promise<Partial<NetworkProbeResult> | null> {
+	try {
+		const res = await fetchWithTimeout("https://api.ip.sb/geoip", 12000);
+		if (!res.ok) return null;
+		const data = (await res.json()) as Record<string, unknown>;
+		if (!data.ip) return null;
+		return {
+			ip: String(data.ip),
+			countryCode: String(data.country_code || ""),
+			countryName: String(data.country || ""),
+			region: String(data.region || ""),
+			city: String(data.city || ""),
+			latitude: parseCoord(data.latitude),
+			longitude: parseCoord(data.longitude),
+			isp: String(data.asn_organization || data.isp || data.organization || ""),
+			asn: data.asn ? `AS${data.asn}` : "",
+			source: "IP.SB",
+		};
+	} catch {
+		return null;
+	}
+}
+
+async function probeIpWhoIs(): Promise<Partial<NetworkProbeResult> | null> {
+	try {
+		const res = await fetchWithTimeout("https://ipwho.is/", 12000);
+		if (!res.ok) return null;
+		const data = (await res.json()) as Record<string, unknown>;
+		if (data.success === false || !data.ip) return null;
+		const conn = (data.connection || {}) as Record<string, unknown>;
+		return {
+			ip: String(data.ip),
+			countryCode: String(data.country_code || ""),
+			countryName: String(data.country || ""),
+			region: String(data.region || ""),
+			city: String(data.city || ""),
+			latitude: parseCoord(data.latitude),
+			longitude: parseCoord(data.longitude),
+			isp: String(conn.isp || conn.org || ""),
+			asn: conn.asn ? `AS${conn.asn}` : "",
+			source: "ipwho.is",
+		};
+	} catch {
+		return null;
+	}
+}
+
+async function probeFreeIpApi(): Promise<Partial<NetworkProbeResult> | null> {
+	try {
+		const res = await fetchWithTimeout(
+			"https://free.freeipapi.com/api/json",
+			12000,
+		);
+		if (!res.ok) return null;
+		const data = (await res.json()) as Record<string, unknown>;
+		if (!data.ipAddress) return null;
+		return {
+			ip: String(data.ipAddress),
+			countryCode: String(data.countryCode || ""),
+			countryName: String(data.countryName || ""),
+			region: String(data.regionName || ""),
+			city: String(data.cityName || ""),
+			latitude: parseCoord(data.latitude),
+			longitude: parseCoord(data.longitude),
+			isp: String(data.asnOrganization || ""),
+			asn: data.asn ? `AS${data.asn}` : "",
+			source: "FreeIPAPI",
+		};
+	} catch {
+		return null;
+	}
+}
+
+async function probeGeoJs(): Promise<Partial<NetworkProbeResult> | null> {
+	try {
+		const res = await fetchWithTimeout(
+			"https://get.geojs.io/v1/ip/geo.json",
+			12000,
+		);
+		if (!res.ok) return null;
+		const data = (await res.json()) as Record<string, unknown>;
+		if (!data.ip) return null;
+		return {
+			ip: String(data.ip),
+			countryCode: String(data.country_code || ""),
+			countryName: String(data.country || ""),
+			region: String(data.region || ""),
+			city: String(data.city || ""),
+			latitude: parseCoord(data.latitude),
+			longitude: parseCoord(data.longitude),
+			isp: String(data.organization_name || data.organization || ""),
+			asn: data.asn ? `AS${data.asn}` : "",
+			source: "GeoJS",
+		};
+	} catch {
+		return null;
+	}
+}
+
+function mergeGeoResult(
+	base: Partial<NetworkProbeResult>,
+	next: Partial<NetworkProbeResult>,
+): Partial<NetworkProbeResult> {
+	const hasCoords = (r: Partial<NetworkProbeResult>): boolean =>
+		r.latitude !== null &&
+		r.latitude !== undefined &&
+		r.longitude !== null &&
+		r.longitude !== undefined;
+	return {
+		ip: base.ip || next.ip,
+		countryCode: base.countryCode || next.countryCode,
+		countryName: base.countryName || next.countryName,
+		region: base.region || next.region,
+		city: base.city || next.city,
+		latitude: hasCoords(base) ? base.latitude : (next.latitude ?? null),
+		longitude: hasCoords(base) ? base.longitude : (next.longitude ?? null),
+		isp: base.isp || next.isp,
+		asn: base.asn || next.asn,
+		source: base.source || next.source,
+	};
+}
+
+function isGeoComplete(r: Partial<NetworkProbeResult>): boolean {
+	return Boolean(
+		r.ip &&
+			r.countryCode &&
+			r.city &&
+			r.isp &&
+			r.latitude !== null &&
+			r.latitude !== undefined &&
+			r.longitude !== null &&
+			r.longitude !== undefined,
+	);
+}
+
+async function collectGeoProbes(
+	probes: Promise<Partial<NetworkProbeResult> | null>[],
+): Promise<Partial<NetworkProbeResult>> {
+	return await new Promise<Partial<NetworkProbeResult>>((resolve) => {
+		let pending = probes.length;
+		let merged: Partial<NetworkProbeResult> = {};
+		let settled = false;
+		let graceTimer: number | null = null;
+
+		const finish = () => {
+			if (settled) return;
+			settled = true;
+			if (graceTimer !== null) {
+				window.clearTimeout(graceTimer);
+				graceTimer = null;
+			}
+			resolve(merged);
+		};
+
+		for (const p of probes) {
+			p.then((res) => {
+				if (settled || !res?.ip) return;
+				merged = mergeGeoResult(merged, res);
+				// 如果城市、运营商、经纬度全齐，直接采纳；否则最多再多观察 2.5s 让其他源补全细节
+				if (isGeoComplete(merged)) {
+					finish();
+					return;
+				}
+				if (graceTimer === null && merged.countryCode) {
+					graceTimer = window.setTimeout(finish, 2500);
+				}
+			})
+				.catch(() => {})
+				.finally(() => {
+					pending--;
+					if (pending <= 0 && !settled) {
+						finish();
+					}
+				});
+		}
+	});
+}
+
+async function probeNetworkOnce(): Promise<NetworkProbeResult> {
+	const cfPromise = probeCloudflareTrace();
+	const geo = await collectGeoProbes([
+		probeFreeIpApi(),
+		probeGeoJs(),
+		probeIpSb(),
+		probeIpWhoIs(),
+	]);
+
+	// 给 Cloudflare Trace 留足时间补充边缘节点与 TLS 信息；若 GeoIP 没拿到国家则等完 cfPromise
+	const cf = geo.countryCode
+		? await Promise.race([
+				cfPromise,
+				new Promise<Record<string, string>>((r) =>
+					window.setTimeout(() => r({}), 1500),
+				),
+			])
+		: await cfPromise;
+
+	return {
+		ip: geo.ip || cf.ip || "未获取",
+		countryCode: (geo.countryCode || cf.loc || "").toUpperCase(),
+		countryName: geo.countryName || "",
+		region: geo.region || "",
+		city: geo.city || "",
+		latitude: geo.latitude ?? null,
+		longitude: geo.longitude ?? null,
+		isp: geo.isp || "",
+		asn: geo.asn || "",
+		cfColo: cf.colo || "",
+		cfTls: cf.tls || "",
+		cfHttp: cf.http || "",
+		cfWarp: cf.warp || "",
+		source: geo.source || (cf.ip ? "Cloudflare Trace" : "本地"),
+	};
+}
+
+async function probeNetwork(): Promise<NetworkProbeResult> {
+	const first = await probeNetworkOnce();
+	if (first.countryCode && first.ip !== "未获取") {
+		return first;
+	}
+	// 首轮若因首屏拥堵或临时抖动未拿到出口地区，稍作停顿自动再观察一次
+	await new Promise((r) => window.setTimeout(r, 800));
+	const retry = await probeNetworkOnce();
+	return retry.countryCode || retry.ip !== "未获取" ? retry : first;
+}
+
+interface WebRtcResult {
+	status: string;
+	publicIps: string[];
+	localIps: string[];
+	mdnsCount: number;
+}
+
+async function probeWebRtc(): Promise<WebRtcResult> {
+	const RTCPeer =
+		window.RTCPeerConnection ||
+		(
+			window as unknown as {
+				webkitRTCPeerConnection?: typeof RTCPeerConnection;
+			}
+		).webkitRTCPeerConnection;
+	if (!RTCPeer) {
+		return {
+			status: "浏览器未启用 WebRTC",
+			publicIps: [],
+			localIps: [],
+			mdnsCount: 0,
+		};
+	}
+
+	return await new Promise<WebRtcResult>((resolve) => {
+		const publicIps = new Set<string>();
+		const localIps = new Set<string>();
+		let mdnsCount = 0;
+		let finished = false;
+
+		let pc: RTCPeerConnection;
+		try {
+			pc = new RTCPeer({
+				iceServers: [{ urls: "stun:stun.cloudflare.com:3478" }],
+			});
+		} catch {
+			resolve({
+				status: "WebRTC 创建受限",
+				publicIps: [],
+				localIps: [],
+				mdnsCount: 0,
+			});
+			return;
+		}
+
+		const done = () => {
+			if (finished) return;
+			finished = true;
+			try {
+				pc.close();
+			} catch {
+				// ignore
+			}
+			const pubs = Array.from(publicIps);
+			const locs = Array.from(localIps);
+			let status = "未暴露 IP（已受保护）";
+			if (pubs.length > 0) {
+				status = `发现公网候选 ${pubs.join(", ")}`;
+			} else if (locs.length > 0) {
+				status = `仅局域网候选 ${locs.join(", ")}`;
+			} else if (mdnsCount > 0) {
+				status = `mDNS 匿名保护（${mdnsCount} 条）`;
+			}
+			resolve({ status, publicIps: pubs, localIps: locs, mdnsCount });
+		};
+
+		const timer = window.setTimeout(done, 3500);
+
+		pc.onicecandidate = (event) => {
+			if (!event.candidate) {
+				window.clearTimeout(timer);
+				done();
+				return;
+			}
+			const cand = event.candidate.candidate || "";
+			if (cand.includes(".local")) {
+				mdnsCount++;
+			}
+			const ipv4Match = cand.match(
+				/\b((?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3})\b/,
+			);
+			if (ipv4Match) {
+				const ip = ipv4Match[1];
+				if (
+					ip.startsWith("10.") ||
+					ip.startsWith("192.168.") ||
+					ip.startsWith("127.") ||
+					/^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+				) {
+					localIps.add(ip);
+				} else if (ip !== "0.0.0.0") {
+					publicIps.add(ip);
+				}
+			}
+		};
+
+		try {
+			pc.createDataChannel("furina-probe");
+			pc.createOffer()
+				.then((offer) => pc.setLocalDescription(offer))
+				.catch(() => {
+					window.clearTimeout(timer);
+					done();
+				});
+		} catch {
+			window.clearTimeout(timer);
+			done();
+		}
+	});
+}
+
+function detectJsEngine(): { engine: string; evidence: string } {
+	let errMsg = "";
+	try {
+		// 经典引擎报错文案差异，UA 伪装无法修改
+		(null as unknown as { a: number }).a;
+	} catch (e) {
+		errMsg = e instanceof Error ? e.message : String(e);
+	}
+	if (errMsg.includes("Cannot read properties of null")) {
+		return { engine: "V8", evidence: "Chromium / Blink 报错特征" };
+	}
+	if (errMsg.includes("null has no properties") || errMsg.includes("is null")) {
+		return { engine: "SpiderMonkey", evidence: "Firefox / Gecko 报错特征" };
+	}
+	if (errMsg.includes("null is not an object")) {
+		return { engine: "JavaScriptCore", evidence: "Safari / WebKit 报错特征" };
+	}
+	return { engine: "未知引擎", evidence: errMsg.slice(0, 48) || "无特征" };
+}
+
+interface HighEntropyOsHints {
+	platform?: string;
+	platformVersion?: string;
+}
+
+async function probeHighEntropyOs(): Promise<HighEntropyOsHints> {
+	try {
+		const nav = navigator as Navigator & {
+			userAgentData?: {
+				platform?: string;
+				getHighEntropyValues?: (
+					hints: string[],
+				) => Promise<{ platformVersion?: string }>;
+			};
+		};
+		const uad = nav.userAgentData;
+		if (!uad) return {};
+		const base: HighEntropyOsHints = { platform: uad.platform };
+		if (typeof uad.getHighEntropyValues === "function") {
+			const hi = await Promise.race([
+				uad.getHighEntropyValues(["platformVersion"]),
+				new Promise<{ platformVersion?: string }>((r) =>
+					window.setTimeout(() => r({}), 1000),
+				),
+			]);
+			if (hi.platformVersion) base.platformVersion = hi.platformVersion;
+		}
+		return base;
+	} catch {
+		return {};
+	}
+}
+
+const STANDARD_PANELS: readonly [number, number][] = [
+	[1280, 720],
+	[1280, 800],
+	[1366, 768],
+	[1440, 900],
+	[1536, 864],
+	[1600, 900],
+	[1680, 1050],
+	[1920, 1080],
+	[1920, 1200],
+	[2048, 1152],
+	[2160, 1440],
+	[2256, 1504],
+	[2400, 1600],
+	[2560, 1440],
+	[2560, 1600],
+	[2560, 1664],
+	[2736, 1824],
+	[2880, 1620],
+	[2880, 1800],
+	[2880, 1920],
+	[3000, 2000],
+	[3024, 1964],
+	[3072, 1920],
+	[3200, 1800],
+	[3200, 2000],
+	[3440, 1440],
+	[3456, 2234],
+	[3840, 2160],
+	[3840, 2400],
+	[4096, 2304],
+	[4480, 2520],
+	[5120, 1440],
+	[5120, 2160],
+	[5120, 2880],
+	[6016, 3384],
+];
+
+function snapStandardPanel(w: number, h: number): [number, number] | null {
+	const big = Math.max(w, h);
+	const small = Math.min(w, h);
+	for (const [pw, ph] of STANDARD_PANELS) {
+		if (Math.abs(big - pw) <= 4 && Math.abs(small - ph) <= 4) {
+			return w >= h ? [pw, ph] : [ph, pw];
+		}
+	}
+	return null;
+}
+
+function resolvePhysicalScreen(
+	cssW: number,
+	cssH: number,
+	dpr: number,
+): [number, number] {
+	const pw = Math.round(cssW * dpr);
+	const ph = Math.round(cssH * dpr);
+	const direct = snapStandardPanel(pw, ph);
+	if (direct) return direct;
+	if (dpr > 1 && Number.isInteger(dpr)) return [pw, ph];
+	const scales = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3];
+	const ordered = [
+		...scales.filter((s) => s < dpr).reverse(),
+		...scales.filter((s) => s > dpr),
+	];
+	for (const s of ordered) {
+		const m = snapStandardPanel(Math.round(cssW * s), Math.round(cssH * s));
+		if (m) return m;
+	}
+	return [pw, ph];
+}
+
+function parseBrowserAndOs(
+	ua: string,
+	hi: HighEntropyOsHints = {},
+): {
+	os: string;
+	browser: string;
+	deviceType: string;
+} {
+	let os = "未知系统";
+	const pv = hi.platformVersion || "";
+	if (hi.platform === "Windows" || /Windows NT/i.test(ua)) {
+		if (pv) {
+			const major = Number.parseInt(pv, 10);
+			os = major >= 13 ? "Windows 11" : major > 0 ? "Windows 10" : "Windows";
+		} else if (/Windows NT 10\.0/i.test(ua)) os = "Windows 10/11";
+		else if (/Windows NT 6\.3/i.test(ua)) os = "Windows 8.1";
+		else if (/Windows NT 6\.1/i.test(ua)) os = "Windows 7";
+		else os = "Windows";
+	} else if (/iPhone|iPad|iPod/i.test(ua)) {
+		const m = ua.match(/OS (\d+[_\d]*)/i);
+		os = m ? `iOS ${m[1].replace(/_/g, ".")}` : "iOS / iPadOS";
+	} else if (hi.platform === "macOS" || /Mac OS X/i.test(ua)) {
+		if (pv) {
+			os = `macOS ${pv.split(".").slice(0, 2).join(".").replace(/\.0$/, "")}`;
+		} else {
+			const m = ua.match(/Mac OS X (\d+[_\d]*)/i);
+			os = m ? `macOS ${m[1].replace(/_/g, ".")}` : "macOS";
+		}
+	} else if (/Android/i.test(ua)) {
+		const m = ua.match(/Android ([\d.]+)/i);
+		os = m ? `Android ${m[1]}` : "Android";
+	} else if (/CrOS/i.test(ua)) os = "ChromeOS";
+	else if (/Linux/i.test(ua)) os = "Linux";
+
+	let browser = "未知浏览器";
+	const nav = navigator as Navigator & {
+		brave?: { isBrave?: () => Promise<boolean> };
+	};
+	if (nav.brave) {
+		const m = ua.match(/Chrome\/([\d.]+)/);
+		browser = m ? `Brave (Chromium ${m[1].split(".")[0]})` : "Brave";
+	} else if (/Edg\/([\d.]+)/.test(ua)) {
+		const m = ua.match(/Edg\/([\d.]+)/);
+		browser = `Microsoft Edge ${m ? m[1].split(".")[0] : ""}`.trim();
+	} else if (/OPR\/([\d.]+)/.test(ua)) {
+		const m = ua.match(/OPR\/([\d.]+)/);
+		browser = `Opera ${m ? m[1].split(".")[0] : ""}`.trim();
+	} else if (/Firefox\/([\d.]+)/.test(ua)) {
+		const m = ua.match(/Firefox\/([\d.]+)/);
+		browser = `Firefox ${m ? m[1].split(".")[0] : ""}`.trim();
+	} else if (/Chrome\/([\d.]+)/.test(ua) && !/Edg|OPR/.test(ua)) {
+		const m = ua.match(/Chrome\/([\d.]+)/);
+		browser = `Chrome ${m ? m[1].split(".")[0] : ""}`.trim();
+	} else if (/Version\/([\d.]+).*Safari/.test(ua)) {
+		const m = ua.match(/Version\/([\d.]+)/);
+		browser = `Safari ${m ? m[1] : ""}`.trim();
+	}
+
+	const isTouch = navigator.maxTouchPoints > 0;
+	let deviceType = "桌面设备";
+	if (/Mobi|iPhone|Android.*Mobile/i.test(ua)) deviceType = "手机";
+	else if (/iPad|Tablet|Android(?!.*Mobile)/i.test(ua)) deviceType = "平板";
+	else if (isTouch && window.innerWidth <= 1024) deviceType = "触控平板/二合一";
+
+	return { os, browser, deviceType };
+}
+
+function cleanGpuName(raw: string): string {
+	if (!raw || /^(Brave|Mozilla|Generic Renderer)$/i.test(raw)) {
+		return "未知显卡";
+	}
+	let s = String(raw).replace(/,? or similar$/i, "");
+	// 与原版 who-are-you 一致：用外层首尾括号提取，避免被显卡 PCI ID "(0x...)" 提前截断
+	const m = s.match(/^ANGLE \((?:[^,]*), (.*?)(?:, [^,]*)?\)$/);
+	if (m) {
+		s = m[1].replace(/^ANGLE Metal Renderer:\s*/i, "");
+	}
+	s = s
+		.replace(/\s*\(0x[0-9a-f]+\)/gi, "")
+		.replace(/\s+(Direct3D\d*|OpenGL|Vulkan|Metal)(\s.*)?$/i, "")
+		.replace(/\s*\(TM\)|\(R\)/gi, "")
+		.replace(/, or similar$/i, "")
+		.trim();
+	return s || raw;
+}
+
+function probeWebGl(): {
+	vendor: string;
+	rendererRaw: string;
+	rendererClean: string;
+	hashInput: string;
+} {
+	try {
+		const canvas = document.createElement("canvas");
+		const gl =
+			canvas.getContext("webgl2") ||
+			canvas.getContext("webgl") ||
+			canvas.getContext("experimental-webgl");
+		if (!gl || !("getParameter" in gl)) {
+			return {
+				vendor: "不可用",
+				rendererRaw: "WebGL 未启用",
+				rendererClean: "WebGL 未启用",
+				hashInput: "no-webgl",
+			};
+		}
+		const glCtx = gl as WebGLRenderingContext;
+		const ext = glCtx.getExtension("WEBGL_debug_renderer_info");
+		const vendor = ext
+			? String(glCtx.getParameter(ext.UNMASKED_VENDOR_WEBGL) || "")
+			: String(glCtx.getParameter(glCtx.VENDOR) || "");
+		const rendererRaw = ext
+			? String(glCtx.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "")
+			: String(glCtx.getParameter(glCtx.RENDERER) || "");
+		const maxTex = String(glCtx.getParameter(glCtx.MAX_TEXTURE_SIZE) || "");
+		const extsCount = (glCtx.getSupportedExtensions() || []).length;
+		return {
+			vendor: vendor || "未知",
+			rendererRaw: rendererRaw || "未知",
+			rendererClean: cleanGpuName(rendererRaw),
+			hashInput: `${vendor}|${rendererRaw}|${maxTex}|${extsCount}`,
+		};
+	} catch {
+		return {
+			vendor: "受限",
+			rendererRaw: "被拦截",
+			rendererClean: "被拦截",
+			hashInput: "webgl-blocked",
+		};
+	}
+}
+
+function renderCanvasDataUrl(): string {
+	const canvas = document.createElement("canvas");
+	canvas.width = 280;
+	canvas.height = 60;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return "no-2d";
+	ctx.textBaseline = "alphabetic";
+	ctx.fillStyle = "#f4f8ff";
+	ctx.fillRect(0, 0, 280, 60);
+	const grad = ctx.createLinearGradient(0, 0, 280, 0);
+	grad.addColorStop(0, "#1d4ed8");
+	grad.addColorStop(0.5, "#38bdf8");
+	grad.addColorStop(1, "#a855f7");
+	ctx.fillStyle = grad;
+	ctx.fillRect(8, 8, 120, 22);
+	ctx.fillStyle = "#0f172a";
+	ctx.font = "15px 'Segoe UI', 'PingFang SC', Arial, sans-serif";
+	ctx.fillText("Furina · 芙宁娜 🌊 0123456789", 10, 44);
+	ctx.strokeStyle = "rgba(56, 189, 248, 0.7)";
+	ctx.beginPath();
+	ctx.arc(240, 26, 18, 0, Math.PI * 1.6);
+	ctx.stroke();
+	return canvas.toDataURL();
+}
+
+async function probeCanvas(): Promise<{
+	hash: string;
+	randomized: boolean;
+}> {
+	try {
+		const d1 = renderCanvasDataUrl();
+		const d2 = renderCanvasDataUrl();
+		const h1 = await sha256Short(d1, 10);
+		const h2 = await sha256Short(d2, 10);
+		return {
+			hash: h1,
+			randomized: h1 !== h2,
+		};
+	} catch {
+		return { hash: "受限", randomized: false };
+	}
+}
+
+async function probeAudio(): Promise<string> {
+	try {
+		const OfflineCtx =
+			window.OfflineAudioContext ||
+			(
+				window as unknown as {
+					webkitOfflineAudioContext?: typeof OfflineAudioContext;
+				}
+			).webkitOfflineAudioContext;
+		if (!OfflineCtx) return "不支持";
+		const ctx = new OfflineCtx(1, 4410, 44100);
+		const osc = ctx.createOscillator();
+		const comp = ctx.createDynamicsCompressor();
+		osc.type = "triangle";
+		osc.frequency.value = 10000;
+		comp.threshold.value = -50;
+		comp.knee.value = 40;
+		comp.ratio.value = 12;
+		comp.attack.value = 0;
+		comp.release.value = 0.25;
+		osc.connect(comp);
+		comp.connect(ctx.destination);
+		osc.start(0);
+		const buf = await ctx.startRendering();
+		const ch = buf.getChannelData(0);
+		let acc = 0;
+		for (let i = 1000; i < 2000; i++) {
+			acc += Math.abs(ch[i]);
+		}
+		return await sha256Short(acc.toFixed(8), 10);
+	} catch {
+		return "受限";
+	}
+}
+
+function probeFonts(): {
+	detected: string[];
+	devFonts: string[];
+	cjkFonts: string[];
+	summary: string;
+} {
+	const candidates = [
+		"PingFang SC",
+		"Microsoft YaHei",
+		"Source Han Sans SC",
+		"Noto Sans CJK SC",
+		"Hiragino Sans GB",
+		"Segoe UI",
+		"SF Pro Display",
+		"Helvetica Neue",
+		"JetBrains Mono",
+		"Fira Code",
+		"Cascadia Code",
+		"Consolas",
+		"Menlo",
+		"Monaco",
+		"Ubuntu",
+		"Roboto",
+		"Sarasa Gothic SC",
+	];
+	const devSet = new Set([
+		"JetBrains Mono",
+		"Fira Code",
+		"Cascadia Code",
+		"Consolas",
+		"Menlo",
+		"Monaco",
+		"Sarasa Gothic SC",
+	]);
+	const cjkSet = new Set([
+		"PingFang SC",
+		"Microsoft YaHei",
+		"Source Han Sans SC",
+		"Noto Sans CJK SC",
+		"Hiragino Sans GB",
+		"Sarasa Gothic SC",
+	]);
+
+	try {
+		const canvas = document.createElement("canvas");
+		const ctx = canvas.getContext("2d");
+		if (!ctx) {
+			return { detected: [], devFonts: [], cjkFonts: [], summary: "无法测量" };
+		}
+		const sample = "mmmmmmmmmmlli中国字体123";
+		const bases = ["monospace", "sans-serif", "serif"];
+		const baseWidths: Record<string, number> = {};
+		for (const base of bases) {
+			ctx.font = `72px ${base}`;
+			baseWidths[base] = ctx.measureText(sample).width;
+		}
+		const detected: string[] = [];
+		for (const font of candidates) {
+			let found = false;
+			for (const base of bases) {
+				ctx.font = `72px "${font}", ${base}`;
+				if (Math.abs(ctx.measureText(sample).width - baseWidths[base]) > 0.5) {
+					found = true;
+					break;
+				}
+			}
+			if (found) detected.push(font);
+		}
+		const devFonts = detected.filter((f) => devSet.has(f));
+		const cjkFonts = detected.filter((f) => cjkSet.has(f));
+		const summary =
+			detected.length > 0
+				? `命中 ${detected.length}/${candidates.length} 款常见字体`
+				: "未命中常见本地字体（可能启用字体隐私限制）";
+		return { detected, devFonts, cjkFonts, summary };
+	} catch {
+		return { detected: [], devFonts: [], cjkFonts: [], summary: "测量受限" };
+	}
+}
+
+function detectAdBlocker(): boolean {
+	try {
+		const bait = document.createElement("div");
+		bait.className = "adsbox ad-banner pub_300x250 text-ad";
+		bait.style.cssText =
+			"position:absolute;top:-9999px;left:-9999px;width:10px;height:10px;pointer-events:none;";
+		document.body.appendChild(bait);
+		const style = window.getComputedStyle(bait);
+		const blocked =
+			bait.offsetHeight === 0 ||
+			style.display === "none" ||
+			style.visibility === "hidden";
+		bait.remove();
+		return blocked;
+	} catch {
+		return false;
+	}
+}
+
+async function estimateRefreshRate(): Promise<number> {
+	return await new Promise<number>((resolve) => {
+		const times: number[] = [];
+		let rafId = 0;
+		const tick = (now: number) => {
+			times.push(now);
+			if (times.length >= 12) {
+				const diffs: number[] = [];
+				for (let i = 1; i < times.length; i++) {
+					diffs.push(times[i] - times[i - 1]);
+				}
+				diffs.sort((a, b) => a - b);
+				const median = diffs[Math.floor(diffs.length / 2)] || 16.67;
+				const rawHz = Math.round(1000 / median);
+				const snapped =
+					rawHz > 200
+						? 240
+						: rawHz > 150
+							? 165
+							: rawHz > 130
+								? 144
+								: rawHz > 105
+									? 120
+									: rawHz > 80
+										? 90
+										: rawHz > 52
+											? 60
+											: rawHz;
+				resolve(snapped);
+				return;
+			}
+			rafId = window.requestAnimationFrame(tick);
+		};
+		rafId = window.requestAnimationFrame(tick);
+		window.setTimeout(() => {
+			window.cancelAnimationFrame(rafId);
+			resolve(60);
+		}, 600);
+	});
+}
+
+function buildContradictions(params: {
+	net: NetworkProbeResult;
+	timezone: string;
+	languages: readonly string[];
+	ua: string;
+	browser: string;
+	engine: string;
+	canvasRandomized: boolean;
+	webrtc: WebRtcResult;
+	adBlocked: boolean;
+}): ContradictionItem[] {
+	const {
+		net,
+		timezone,
+		languages,
+		ua,
+		browser,
+		engine,
+		canvasRandomized,
+		webrtc,
+		adBlocked,
+	} = params;
+	const checks: ContradictionItem[] = [];
+
+	// 1. IP 地区 vs 浏览器时区
+	const tzCountries = TZ_COUNTRY_HINTS[timezone];
+	if (
+		net.countryCode &&
+		tzCountries &&
+		!tzCountries.includes(net.countryCode)
+	) {
+		checks.push({
+			id: "tz-ip-mismatch",
+			title: "出口地区与系统时区不一致",
+			detail: `当前出口位于 ${getCountryDisplay(net.countryCode, net.countryName)}（${net.countryCode}），可系统时区却是 ${timezone}，偷偷开着代理的小心思可瞒不过芙芙哦。`,
+			severity: "warn",
+		});
+	}
+
+	// 2. IP 地区 vs 首选语言
+	const primaryLang = (languages[0] || "").toLowerCase();
+	if (
+		net.countryCode &&
+		primaryLang.startsWith("zh") &&
+		!["CN", "HK", "MO", "TW", "SG"].includes(net.countryCode)
+	) {
+		checks.push({
+			id: "lang-ip-mismatch",
+			title: "首选语言与出口地区错位",
+			detail: `浏览器首选语言还是 ${languages[0]}，网络出口却跑到 ${getCountryDisplay(net.countryCode, net.countryName)} 去了，芙芙一眼就看出你在跨区溜达啦。`,
+			severity: "warn",
+		});
+	}
+
+	// 3. 数据中心 / 机房 ASN 检测
+	const ispLower = `${net.isp} ${net.asn}`.toLowerCase();
+	if (
+		net.cfWarp === "on" ||
+		net.cfWarp === "plus" ||
+		DATACENTER_KEYWORDS.some((kw) => ispLower.includes(kw))
+	) {
+		checks.push({
+			id: "datacenter-asn",
+			title: "网络出口带有云机房 / 代理节点特征",
+			detail:
+				net.cfWarp === "on" || net.cfWarp === "plus"
+					? "芙芙察觉到你正披着 Cloudflare WARP 的小斗篷呢。"
+					: `运营商归属为 ${net.isp || net.asn}，更像云服务器或代理节点，不像平时家里的宽带哦。`,
+			severity: "warn",
+		});
+	}
+
+	// 4. JS 引擎 vs UA 矛盾
+	const uaClaimsFirefox = /Firefox\//i.test(ua);
+	const uaClaimsSafariOnly =
+		/Safari\//i.test(ua) && !/Chrome|Chromium|Edg|OPR/i.test(ua);
+	if (
+		(uaClaimsFirefox && engine === "V8") ||
+		(uaClaimsSafariOnly && engine === "V8") ||
+		(browser.includes("Chrome") && engine !== "V8" && engine !== "未知引擎")
+	) {
+		checks.push({
+			id: "engine-ua-mismatch",
+			title: "User-Agent 与底层 JS 引擎不符",
+			detail: `嘴上说着自己是 ${browser}，底层报错却露出了 ${engine} 引擎的马脚，偷偷装了 UA 伪装插件吧？`,
+			severity: "warn",
+		});
+	}
+
+	// 5. WebRTC 泄露检测
+	if (
+		webrtc.publicIps.length > 0 &&
+		net.ip &&
+		net.ip !== "未获取" &&
+		!webrtc.publicIps.includes(net.ip)
+	) {
+		checks.push({
+			id: "webrtc-leak",
+			title: "WebRTC 露出了另一枚公网 IP",
+			detail: `HTTP 出口显示为 ${net.ip}，可 WebRTC 不小心交出了 ${webrtc.publicIps.join(", ")}，代理分流漏了一点小缝隙呀。`,
+			severity: "warn",
+		});
+	}
+
+	// 6. 指纹随机化 / 抗指纹盾
+	if (canvasRandomized) {
+		checks.push({
+			id: "canvas-noise",
+			title: "检测到 Canvas 指纹加噪保护",
+			detail:
+				"连续画两次 Canvas 居然得到了不一样的哈希，看来你很机灵地开了隐私防指纹盾呢。",
+			severity: "info",
+		});
+	}
+
+	// 7. 自动化特征
+	if (navigator.webdriver) {
+		checks.push({
+			id: "webdriver",
+			title: "检测到自动化控制标志",
+			detail: "navigator.webdriver 为 true，你是派了小脚本替你来看芙芙吗？",
+			severity: "warn",
+		});
+	}
+
+	// 8. 广告拦截
+	if (adBlocked) {
+		checks.push({
+			id: "adblock",
+			title: "检测到广告/追踪拦截器",
+			detail:
+				"诱饵广告元素被藏起来了，说明你很懂保护自己，装了广告拦截插件或自带拦截盾呢。",
+			severity: "info",
+		});
+	}
+
+	if (checks.length === 0) {
+		checks.push({
+			id: "all-consistent",
+			title: "各项特征乖乖自洽",
+			detail:
+				"你的出口地区、时区、语言、浏览器引擎与指纹全都严丝合缝，完全没有跟芙芙耍小聪明哦。",
+			severity: "ok",
+		});
+	}
+
+	return checks;
+}
+
+interface BatteryProbeResult {
+	supported: boolean;
+	charging: boolean;
+	levelPct: number;
+}
+
+async function probeBattery(): Promise<BatteryProbeResult> {
+	try {
+		const nav = navigator as Navigator & {
+			getBattery?: () => Promise<{ charging: boolean; level: number }>;
+		};
+		if (typeof nav.getBattery !== "function") {
+			return { supported: false, charging: false, levelPct: 0 };
+		}
+		const b = await nav.getBattery();
+		return {
+			supported: true,
+			charging: Boolean(b.charging),
+			levelPct: Math.round((b.level ?? 1) * 100),
+		};
+	} catch {
+		return { supported: false, charging: false, levelPct: 0 };
+	}
+}
+
+function detectClockFormat(): string {
+	try {
+		const hc = Intl.DateTimeFormat().resolvedOptions().hourCycle;
+		if (hc === "h11" || hc === "h12") return "12 小时制";
+		if (hc === "h23" || hc === "h24") return "24 小时制";
+		const sample = new Intl.DateTimeFormat(undefined, {
+			hour: "numeric",
+		}).format(new Date(2026, 0, 1, 22, 0));
+		return /22/.test(sample) ? "24 小时制" : "12 小时制";
+	} catch {
+		return "24 小时制";
+	}
+}
+
+function getTimeZoneDisplayName(timezone: string): string {
+	try {
+		const parts = new Intl.DateTimeFormat("zh-CN", {
+			timeZone: timezone,
+			timeZoneName: "long",
+		}).formatToParts(new Date());
+		const name = parts.find((p) => p.type === "timeZoneName")?.value;
+		if (name && !/^GMT/.test(name)) return name;
+	} catch {
+		// ignore
+	}
+	return timezone;
+}
+
+function getLanguageRegionLabel(lang: string): {
+	langName: string;
+	regionName: string;
+	regionCode: string;
+} {
+	const lower = lang.toLowerCase();
+	if (lower === "zh-cn" || lower === "zh-hans" || lower === "zh-hans-cn") {
+		return { langName: "中文（中国）", regionName: "中国", regionCode: "CN" };
+	}
+	if (lower === "zh-hk" || lower === "zh-hant-hk") {
+		return {
+			langName: "中文（中国香港）",
+			regionName: "中国香港",
+			regionCode: "HK",
+		};
+	}
+	if (lower === "zh-mo" || lower === "zh-hant-mo") {
+		return {
+			langName: "中文（中国澳门）",
+			regionName: "中国澳门",
+			regionCode: "MO",
+		};
+	}
+	if (lower === "zh-tw" || lower === "zh-hant-tw" || lower === "zh-hant") {
+		return {
+			langName: "中文（中国台湾）",
+			regionName: "中国台湾",
+			regionCode: "CN",
+		};
+	}
+	if (lower.startsWith("zh")) {
+		return { langName: "中文", regionName: "中文区", regionCode: "CN" };
+	}
+	if (lower.startsWith("ja"))
+		return { langName: "日语", regionName: "日本", regionCode: "JP" };
+	if (lower.startsWith("ko"))
+		return { langName: "韩语", regionName: "韩国", regionCode: "KR" };
+	if (lower === "en-us")
+		return { langName: "英语（美国）", regionName: "美国", regionCode: "US" };
+	if (lower === "en-gb")
+		return { langName: "英语（英国）", regionName: "英国", regionCode: "GB" };
+	if (lower.startsWith("en"))
+		return { langName: "英语", regionName: "英语区", regionCode: "" };
+	return { langName: lang, regionName: lang, regionCode: "" };
+}
+
+function getLocalTimePhrase(): string {
+	const h = new Date().getHours();
+	if (h < 5) return `凌晨 ${h === 0 ? 12 : h} 点左右`;
+	if (h < 9) return `早上 ${h} 点左右`;
+	if (h < 12) return `上午 ${h} 点左右`;
+	if (h < 14) return `中午 ${h} 点左右`;
+	if (h < 18) return `下午 ${h - 12} 点左右`;
+	if (h < 23) return `晚上 ${h - 12} 点左右`;
+	return "深夜 11 点左右";
+}
+
+function classifyHardwareTier(params: {
+	gpuClean: string;
+	cores: number;
+	physWidth: number;
+	physHeight: number;
+}): {
+	isHighEnd: boolean;
+	screenTier: string;
+	tierSummary: string;
+} {
+	const { gpuClean, cores, physWidth, physHeight } = params;
+	const maxDim = Math.max(physWidth, physHeight);
+	const screenTier =
+		maxDim >= 3600
+			? "4K"
+			: maxDim >= 2400
+				? "2K"
+				: maxDim >= 1900
+					? "1080P"
+					: `${physWidth}×${physHeight}`;
+
+	const highGpu =
+		/RTX\s*(30|40|50)|RX\s*(6[789]|7[789]|90)|Apple M[1-9]|Radeon Pro|Quadro|Arc A7/i.test(
+			gpuClean,
+		);
+	const isHighEnd = highGpu || cores >= 16 || maxDim >= 2560;
+	const tierSummary = highGpu
+		? "是台能写代码、剪视频、跑大模型的高配机器"
+		: isHighEnd
+			? "是台配置相当扎实、写代码和多任务都很从容的主力机"
+			: "是台偏向轻量日常、浏览网页与办公都很顺手的设备";
+
+	return { isHighEnd, screenTier, tierSummary };
+}
+
+function buildFurinaPortrait(params: {
+	net: NetworkProbeResult;
+	timezone: string;
+	tzDisplayName: string;
+	clockFormat: string;
+	languages: readonly string[];
+	os: string;
+	browser: string;
+	deviceType: string;
+	gpuClean: string;
+	physWidth: number;
+	physHeight: number;
+	refreshHz: number;
+	cores: number;
+	isExtendedScreen: boolean;
+	battery: BatteryProbeResult;
+	fonts: ReturnType<typeof probeFonts>;
+	colorScheme: string;
+	reducedMotion: string;
+	adBlocked: boolean;
+	canvasRandomized: boolean;
+	gpc: boolean;
+	dnt: boolean;
+	webrtc: WebRtcResult;
+	contradictions: ContradictionItem[];
+	fingerprint: string;
+}): PortraitParagraph[] {
+	const {
+		net,
+		timezone,
+		tzDisplayName,
+		clockFormat,
+		languages,
+		os,
+		browser,
+		deviceType,
+		gpuClean,
+		physWidth,
+		physHeight,
+		refreshHz,
+		cores,
+		isExtendedScreen,
+		battery,
+		fonts,
+		colorScheme,
+		reducedMotion,
+		adBlocked,
+		canvasRandomized,
+		gpc,
+		dnt,
+		webrtc,
+		contradictions,
+		fingerprint,
+	} = params;
+
+	const countryZh = getCountryDisplay(net.countryCode, net.countryName);
+	const placeText = net.city
+		? `${net.city}，${countryZh}`
+		: countryZh || "未知地区";
+	const primaryLang = languages[0] || navigator.language || "zh-CN";
+	const { langName, regionName, regionCode } =
+		getLanguageRegionLabel(primaryLang);
+	const tzCountryCodes = TZ_COUNTRY_HINTS[timezone] || [];
+	const tzRegionZh = tzCountryCodes[0]
+		? getCountryDisplay(tzCountryCodes[0])
+		: timezone;
+
+	const isLaptop =
+		deviceType === "桌面设备" &&
+		(/laptop|mobile|max-q/i.test(gpuClean) ||
+			(battery.supported && battery.levelPct < 100));
+	const deviceLabel = isLaptop
+		? `${os} 笔记本`
+		: deviceType === "桌面设备"
+			? `${os} 电脑`
+			: `${os} ${deviceType}`;
+
+	const { isHighEnd, screenTier, tierSummary } = classifyHardwareTier({
+		gpuClean,
+		cores,
+		physWidth,
+		physHeight,
+	});
+
+	const paragraphs: PortraitParagraph[] = [];
+
+	// 第 1 段：语言、出口地、时区、时间制（略显宠溺的揪马脚语气）
+	const p1: PortraitSegment[] = [
+		{ text: "哼哼，抓到你啦——" },
+		{ text: "你的语言设置指向", highlight: true },
+		{
+			text: regionName,
+			highlight: true,
+			flagCode: normalizeFlagCode(regionCode),
+		},
+		{ text: "，可芙芙这边看到的网络出口却在" },
+		{
+			text: placeText,
+			highlight: true,
+			sensitive: true,
+			flagCode: normalizeFlagCode(net.countryCode),
+		},
+		{ text: "哦。平时说着" },
+		{ text: langName, highlight: true },
+		{ text: "，电脑的时区停在" },
+		{ text: tzDisplayName, highlight: true },
+		{ text: "，时钟用着" },
+		{ text: clockFormat, highlight: true },
+		{ text: "。" },
+	];
+	paragraphs.push({ segments: p1 });
+
+	// 第 2 段：最关键的破绽（原版同款整句荧光笔，略带宠溺地轻轻揪出来）
+	const warns = contradictions.filter((c) => c.severity === "warn");
+	if (warns.length > 0) {
+		const top = warns[0];
+		paragraphs.push({
+			segments: [
+				{
+					text: `最藏不住的一条被芙芙一眼揪出来啦：${top.title}——${top.detail}`,
+					highlight: true,
+				},
+			],
+		});
+	}
+
+	// 第 3 段：硬件配置与档次判断
+	const p3: PortraitSegment[] = [
+		{ text: "眼前陪着你的是一台" },
+		{ text: deviceLabel, highlight: true },
+		{ text: "，打开着" },
+		{ text: browser, highlight: true },
+		{ text: "，屏幕规格" },
+		{ text: `${physWidth}×${physHeight} · ${refreshHz} Hz`, highlight: true },
+		{ text: "，显卡是" },
+		{ text: gpuClean, highlight: true },
+		{ text: "：" },
+		{ text: tierSummary, highlight: true },
+		{ text: "，看来你平时对自己的家伙什还挺讲究的嘛。" },
+	];
+	paragraphs.push({ segments: p3 });
+
+	// 第 4 段：运营商 / ASN、网络性质与代理推断（连贯整句高亮）
+	const ispLower = `${net.isp} ${net.asn}`.toLowerCase();
+	const isDatacenter =
+		net.cfWarp === "on" ||
+		net.cfWarp === "plus" ||
+		DATACENTER_KEYWORDS.some((kw) => ispLower.includes(kw));
+	const p4: PortraitSegment[] = [];
+	if (net.isp || net.asn) {
+		p4.push({ text: "你正经由" });
+		const asnNum = net.asn.replace(/^AS/i, "");
+		p4.push({
+			text: net.isp || net.asn,
+			highlight: true,
+			sensitive: true,
+			href: asnNum ? `https://asn.1ms.dog/zh-cn/AS${asnNum}` : undefined,
+		});
+		p4.push({ text: "连过来，" });
+		p4.push({
+			text: isDatacenter
+				? "走的是机房或云代理网络"
+				: "走的是普通网络（家庭、办公或手机都有可能，芙芙也分不太清呢）",
+			highlight: true,
+		});
+		p4.push({ text: "；不过嘛，" });
+	} else {
+		p4.push({ text: "你的网络出口把运营商藏得严严实实的；不过嘛，" });
+	}
+
+	if (warns.length > 0) {
+		const webrtcNote =
+			webrtc.publicIps.length > 0 ? "、WebRTC 还顺手漏了公网候选地址" : "";
+		p4.push({
+			text: `IP 说你在${countryZh}，可时区指向${tzRegionZh}、浏览器语言指向${regionName}${webrtcNote}，这点小伪装在芙芙眼里一眼就穿帮啦，肯定偷偷挂着代理对不对`,
+			highlight: true,
+			sensitive: true,
+		});
+		p4.push({ text: "？" });
+	} else {
+		p4.push({
+			text: "出口地区、系统时区和浏览器语言都乖乖对得上，一点都没跟芙芙藏着掖着呢",
+			highlight: true,
+		});
+		p4.push({ text: "。" });
+	}
+	paragraphs.push({ segments: p4 });
+
+	// 第 5 段：外观偏好、拦截器、防指纹与字体线索
+	const hasAntiFp = canvasRandomized || gpc || dnt;
+	const p5: PortraitSegment[] = [
+		{ text: "你偏爱" },
+		{ text: `${colorScheme}模式`, highlight: true },
+		{ text: "，" },
+		{
+			text: adBlocked ? "乖乖装了广告拦截插件" : "没装广告拦截插件",
+			highlight: true,
+		},
+		{ text: "，" },
+		{
+			text: hasAntiFp
+				? canvasRandomized
+					? "还给自己开了 Canvas 防指纹加噪的小盾牌"
+					: "并在请求里附带了隐私保护信号（GPC/DNT）"
+				: "也没给自己套什么防指纹的小盾牌",
+			highlight: true,
+		},
+		{ text: "。" },
+		{
+			text: navigator.cookieEnabled
+				? "Cookie 和本地存储都大大方方敞着，下次再来芙芙一样能一眼认出你"
+				: "不过你禁用了 Cookie，倒是机灵地挡掉了一部分常规追踪",
+			highlight: true,
+		},
+		{ text: "。偷偷装的字体也漏了点口风：" },
+	];
+	if (fonts.devFonts.length >= 2) {
+		p5.push({
+			text: `你可能平时会写代码（${fonts.devFonts.slice(0, 2).join("、")}）`,
+			highlight: true,
+		});
+	} else if (fonts.detected.length > 0) {
+		p5.push({
+			text: `仅见常见系统字体（${fonts.detected.slice(0, 2).join("、")}）`,
+			highlight: true,
+		});
+	} else {
+		p5.push({ text: "看不出什么", highlight: true });
+	}
+	p5.push({ text: "。至于年龄嘛，这点小秘密芙芙从这些参数里可看不出来哦。" });
+	paragraphs.push({ segments: p5 });
+
+	// 第 6 段：设备规格总结、多屏、打开时间、电源状态
+	const specParts = [
+		screenTier,
+		gpuClean !== "未知显卡" ? gpuClean : "",
+		cores > 0 ? `${cores} 线程` : "",
+	].filter(Boolean);
+	const p6: PortraitSegment[] = [
+		{ text: "在芙芙眼里，这是" },
+		{
+			text: `一台${isHighEnd ? "高配" : "常规"}机器（${specParts.join("、")}），${isExtendedScreen ? "还接了不止一块屏幕" : "目前接了单块屏幕"}`,
+			highlight: true,
+		},
+		{ text: "。你在" },
+		{ text: `当地时间${getLocalTimePhrase()}`, highlight: true },
+		{ text: "悄悄溜进这个页面，" },
+	];
+	if (battery.supported) {
+		p6.push({
+			text: battery.charging
+				? `插着电源（${battery.levelPct}%）`
+				: `正用电池（${battery.levelPct}%）`,
+			highlight: true,
+		});
+		p6.push({ text: "，" });
+	}
+	p6.push({
+		text:
+			reducedMotion === "已开启"
+				? "特意开启了减弱动态效果偏好"
+				: "浏览器设置也乖乖没怎么动过",
+		highlight: true,
+	});
+	p6.push({ text: "。" });
+	paragraphs.push({ segments: p6 });
+
+	// 第 7 段：指纹收尾
+	paragraphs.push({
+		segments: [
+			{ text: "放在人海里，" },
+			{
+				text: `就算不问你要任何权限，芙芙也能凭专属短指纹 #${fingerprint} 把你轻轻认出来，最让你藏不住的是 WebGL、显卡、分辨率和字体`,
+				highlight: true,
+			},
+			{ text: "——好啦好啦，不逗你了，下次记得藏仔细点呀。" },
+		],
+	});
+
+	return paragraphs;
+}
+
+export function getCachedWhoReport(): WhoAreYouReport | null {
+	if (memoryReport) return memoryReport;
+	if (typeof window === "undefined") return null;
+	try {
+		const raw = window.sessionStorage.getItem(SESSION_CACHE_KEY);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw) as WhoAreYouReport;
+		if (parsed?.summary && Array.isArray(parsed.items)) {
+			memoryReport = parsed;
+			return parsed;
+		}
+	} catch {
+		// ignore storage errors
+	}
+	return null;
+}
+
+export async function runWhoAreYouScan(
+	force = false,
+): Promise<WhoAreYouReport> {
+	if (!force) {
+		const cached = getCachedWhoReport();
+		if (cached) return cached;
+		if (inflightPromise) return inflightPromise;
+	}
+
+	const task = (async (): Promise<WhoAreYouReport> => {
+		const startedAt = performance.now();
+		const ua = navigator.userAgent || "";
+		const languages = navigator.languages?.length
+			? navigator.languages
+			: [navigator.language || "unknown"];
+		const timezone =
+			Intl.DateTimeFormat().resolvedOptions().timeZone || "未知时区";
+		const tzOffsetMin = -new Date().getTimezoneOffset();
+		const tzOffsetStr = `UTC${tzOffsetMin >= 0 ? "+" : ""}${(tzOffsetMin / 60).toFixed(tzOffsetMin % 60 === 0 ? 0 : 1)}`;
+
+		const jsEngine = detectJsEngine();
+		const webgl = probeWebGl();
+		const fonts = probeFonts();
+		const adBlocked = detectAdBlocker();
+
+		const [hiOs, net, webrtc, canvasRes, audioHash, refreshHz, battery] =
+			await Promise.all([
+				probeHighEntropyOs(),
+				probeNetwork(),
+				probeWebRtc(),
+				probeCanvas(),
+				probeAudio(),
+				estimateRefreshRate(),
+				probeBattery(),
+			]);
+
+		const { os, browser, deviceType } = parseBrowserAndOs(ua, hiOs);
+
+		const webglHash = await sha256Short(webgl.hashInput, 10);
+		const fontHash = await sha256Short(fonts.detected.join(","), 10);
+		const combinedSeed = [
+			os,
+			jsEngine.engine,
+			webgl.rendererRaw,
+			`${screen.width}x${screen.height}@${window.devicePixelRatio}`,
+			timezone,
+			navigator.hardwareConcurrency || "",
+			canvasRes.randomized ? "noisy" : canvasRes.hash,
+			audioHash,
+			fontHash,
+		].join("|");
+		const combinedFingerprint = await sha256Short(combinedSeed, 10);
+
+		const colorScheme = window.matchMedia("(prefers-color-scheme: dark)")
+			.matches
+			? "深色"
+			: "浅色";
+		const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
+			.matches
+			? "已开启"
+			: "默认";
+		const gamut = window.matchMedia("(color-gamut: rec2020)").matches
+			? "Rec.2020"
+			: window.matchMedia("(color-gamut: p3)").matches
+				? "Display P3"
+				: "sRGB";
+		const hdr = window.matchMedia("(dynamic-range: high)").matches
+			? "支持 HDR"
+			: "SDR";
+
+		const conn = (
+			navigator as Navigator & {
+				connection?: {
+					effectiveType?: string;
+					downlink?: number;
+					rtt?: number;
+					saveData?: boolean;
+				};
+				deviceMemory?: number;
+				globalPrivacyControl?: boolean;
+				gpu?: unknown;
+			}
+		).connection;
+		const deviceMemory = (navigator as Navigator & { deviceMemory?: number })
+			.deviceMemory;
+		const gpc = (navigator as Navigator & { globalPrivacyControl?: boolean })
+			.globalPrivacyControl;
+		const hasWebGpu = "gpu" in navigator;
+
+		const dpr = window.devicePixelRatio || 1;
+		const [physWidth, physHeight] = resolvePhysicalScreen(
+			screen.width,
+			screen.height,
+			dpr,
+		);
+		const isExtendedScreen = Boolean(
+			(screen as Screen & { isExtended?: boolean }).isExtended,
+		);
+		const clockFormat = detectClockFormat();
+		const tzDisplayName = getTimeZoneDisplayName(timezone);
+		const cores = navigator.hardwareConcurrency || 0;
+
+		const screenText = `${physWidth}×${physHeight} · ${refreshHz}Hz (@${dpr}x)`;
+		const countryZh = getCountryDisplay(net.countryCode, net.countryName);
+		const safeRegion =
+			net.countryCode === "TW" && /^(taiwan|台湾)/i.test(net.region.trim())
+				? ""
+				: net.region;
+		const locationText =
+			[countryZh, safeRegion, net.city].filter(Boolean).join(" · ") ||
+			"未知位置";
+		const coordinatesText = formatCoordinates(net.latitude, net.longitude);
+
+		const contradictions = buildContradictions({
+			net,
+			timezone,
+			languages,
+			ua,
+			browser,
+			engine: jsEngine.engine,
+			canvasRandomized: canvasRes.randomized,
+			webrtc,
+			adBlocked,
+		});
+
+		const warnCount = contradictions.filter(
+			(c) => c.severity === "warn",
+		).length;
+
+		const portraitParagraphs = buildFurinaPortrait({
+			net,
+			timezone,
+			tzDisplayName,
+			clockFormat,
+			languages,
+			os,
+			browser,
+			deviceType,
+			gpuClean: webgl.rendererClean,
+			physWidth,
+			physHeight,
+			refreshHz,
+			cores,
+			isExtendedScreen,
+			battery,
+			fonts,
+			colorScheme,
+			reducedMotion,
+			adBlocked,
+			canvasRandomized: canvasRes.randomized,
+			gpc: Boolean(gpc),
+			dnt: navigator.doNotTrack === "1",
+			webrtc,
+			contradictions,
+			fingerprint: combinedFingerprint,
+		});
+		const portrait = portraitParagraphs.flatMap((p) => p.segments);
+
+		const items: SnifferItem[] = [
+			// 网络与出口
+			{
+				id: "ip",
+				category: "network",
+				label: "公网出口 IP",
+				value: net.ip,
+				detail: `探测来源：${net.source}`,
+				sensitive: true,
+			},
+			{
+				id: "isp",
+				category: "network",
+				label: "运营商 / ASN",
+				value: [net.asn, net.isp].filter(Boolean).join(" · ") || "未识别",
+				sensitive: true,
+			},
+			{
+				id: "cf-edge",
+				category: "network",
+				label: "Cloudflare 边缘与协议",
+				value:
+					[net.cfColo && `节点 ${net.cfColo}`, net.cfHttp, net.cfTls]
+						.filter(Boolean)
+						.join(" / ") || "未探测到",
+				detail: net.cfWarp ? `WARP 状态：${net.cfWarp}` : undefined,
+			},
+			{
+				id: "webrtc",
+				category: "network",
+				label: "WebRTC 候选探测",
+				value: webrtc.status,
+				sensitive: webrtc.publicIps.length > 0 || webrtc.localIps.length > 0,
+			},
+			{
+				id: "connection",
+				category: "network",
+				label: "网络质量 API",
+				value: conn
+					? `${conn.effectiveType || "未知"} · 下行约 ${conn.downlink ?? "?"} Mbps · RTT ${conn.rtt ?? "?"}ms`
+					: "浏览器未公开此接口",
+			},
+
+			// 地理位置与时间
+			{
+				id: "geo",
+				category: "location",
+				label: "IP 归属地",
+				value: locationText,
+				sensitive: true,
+			},
+			{
+				id: "coords",
+				category: "location",
+				label: "IP 出口经纬度",
+				value: coordinatesText || "未获取",
+				sensitive: true,
+			},
+			{
+				id: "timezone",
+				category: "location",
+				label: "系统时区",
+				value: `${timezone} (${tzOffsetStr})`,
+			},
+			{
+				id: "languages",
+				category: "location",
+				label: "浏览器语言偏好",
+				value: languages.join(", "),
+			},
+
+			// 设备与硬件
+			{
+				id: "os-device",
+				category: "device",
+				label: "系统与设备形态",
+				value: `${os} · ${deviceType}`,
+				detail: `平台标识：${navigator.platform || "未知"}`,
+			},
+			{
+				id: "cpu-mem",
+				category: "device",
+				label: "处理器与内存",
+				value: `${navigator.hardwareConcurrency || "?"} 逻辑核心 · ${deviceMemory ? `${deviceMemory} GB 内存` : "内存已隐藏"}`,
+			},
+			{
+				id: "screen",
+				category: "device",
+				label: "屏幕与刷新率",
+				value: screenText,
+				detail: `色深 ${screen.colorDepth}-bit · 色域 ${gamut} · ${hdr}`,
+			},
+			{
+				id: "touch",
+				category: "device",
+				label: "输入与触控",
+				value:
+					navigator.maxTouchPoints > 0
+						? `支持触控（${navigator.maxTouchPoints} 点）`
+						: "精细指针（鼠标/触控板）",
+			},
+
+			// 浏览器与引擎
+			{
+				id: "browser",
+				category: "browser",
+				label: "浏览器版本",
+				value: browser,
+				detail: ua.slice(0, 110),
+			},
+			{
+				id: "js-engine",
+				category: "browser",
+				label: "真实 JS 引擎",
+				value: jsEngine.engine,
+				detail: jsEngine.evidence,
+			},
+			{
+				id: "automation",
+				category: "browser",
+				label: "自动化 / 爬虫标志",
+				value: navigator.webdriver ? "检测到 webdriver=true" : "正常人工浏览",
+			},
+
+			// 图形与指纹
+			{
+				id: "gpu",
+				category: "fingerprint",
+				label: "显卡渲染器 (WebGL)",
+				value: webgl.rendererClean,
+				detail:
+					webgl.rendererRaw !== webgl.rendererClean
+						? webgl.rendererRaw
+						: undefined,
+			},
+			{
+				id: "combined-fp",
+				category: "fingerprint",
+				label: "综合设备短指纹",
+				value: `#${combinedFingerprint}`,
+				detail: "基于硬件、引擎、渲染与字体特征聚合",
+			},
+			{
+				id: "canvas-fp",
+				category: "fingerprint",
+				label: "Canvas 2D 指纹",
+				value: canvasRes.randomized
+					? `#${canvasRes.hash}（已加噪随机化）`
+					: `#${canvasRes.hash}`,
+			},
+			{
+				id: "webgl-fp",
+				category: "fingerprint",
+				label: "WebGL 参数指纹",
+				value: `#${webglHash}`,
+				detail: hasWebGpu ? "支持 WebGPU" : "未启用 WebGPU",
+			},
+			{
+				id: "audio-fp",
+				category: "fingerprint",
+				label: "AudioContext 音频指纹",
+				value:
+					audioHash === "不支持" || audioHash === "受限"
+						? audioHash
+						: `#${audioHash}`,
+			},
+
+			// 字体画像
+			{
+				id: "fonts-summary",
+				category: "fonts",
+				label: "本机字体特征",
+				value: fonts.summary,
+				detail:
+					fonts.detected.length > 0
+						? fonts.detected.join("、")
+						: "未暴露额外字体",
+			},
+			{
+				id: "fonts-dev",
+				category: "fonts",
+				label: "开发者字体线索",
+				value:
+					fonts.devFonts.length > 0
+						? fonts.devFonts.join("、")
+						: "未检出常见编程字体",
+			},
+
+			// 偏好与保护
+			{
+				id: "theme-pref",
+				category: "preferences",
+				label: "系统外观与动效偏好",
+				value: `${colorScheme}模式 · 减弱动效：${reducedMotion}`,
+			},
+			{
+				id: "privacy-signals",
+				category: "preferences",
+				label: "隐私信号 (GPC / DNT)",
+				value: `GPC: ${gpc ? "开启" : "未开启"} · DNT: ${navigator.doNotTrack === "1" ? "开启" : "未开启"}`,
+			},
+			{
+				id: "adblock-item",
+				category: "preferences",
+				label: "广告拦截状态",
+				value: adBlocked ? "已拦截（检测到盾/插件）" : "未拦截",
+			},
+			{
+				id: "storage",
+				category: "preferences",
+				label: "本地存储能力",
+				value: `Cookie ${navigator.cookieEnabled ? "可用" : "禁用"} · IndexedDB ${"indexedDB" in window ? "可用" : "不可用"}`,
+			},
+		];
+
+		const report: WhoAreYouReport = {
+			timestamp: Date.now(),
+			durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+			summary: {
+				ip: net.ip,
+				location: locationText,
+				coordinates: coordinatesText,
+				isp: net.isp || "未知运营商",
+				countryCode: net.countryCode,
+				timezone,
+				language: languages[0] || "未知",
+				os,
+				browser,
+				engine: jsEngine.engine,
+				gpu: webgl.rendererClean,
+				screen: screenText,
+				fingerprint: combinedFingerprint,
+				contradictionCount: warnCount,
+				totalSniffers: items.length,
+			},
+			portrait,
+			portraitParagraphs,
+			contradictions,
+			items,
+		};
+
+		// 只有成功拿到出口 IP 与地区时才写入会话缓存，避免把偶发的残缺结果锁死在缓存里
+		if (net.ip !== "未获取" && net.countryCode) {
+			memoryReport = report;
+			try {
+				window.sessionStorage.setItem(
+					SESSION_CACHE_KEY,
+					JSON.stringify(report),
+				);
+			} catch {
+				// ignore quota errors
+			}
+		}
+		return report;
+	})();
+
+	inflightPromise = task;
+	try {
+		return await task;
+	} finally {
+		if (inflightPromise === task) {
+			inflightPromise = null;
+		}
+	}
+}
