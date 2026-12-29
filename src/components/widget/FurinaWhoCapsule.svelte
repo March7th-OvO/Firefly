@@ -19,6 +19,9 @@ let blurSensitive = $state(false);
 let detailsExpanded = $state(false);
 let rescanning = $state(false);
 let copiedFp = $state(false);
+let agentBubbleDismissed = $state(false);
+
+const aiAgentCaught = $derived(Boolean(report?.aiAgent?.detected));
 
 const CATEGORY_LABELS: Record<SnifferItem["category"], string> = {
 	network: "网络与出口",
@@ -183,13 +186,42 @@ const groupedItems = $derived.by(() => {
 </script>
 
 <div class="furina-who-host">
+	{#if status === "ready" && report?.aiAgent?.detected && !agentBubbleDismissed}
+		<div
+			class="furina-agent-bubble"
+			role="status"
+			aria-live="polite"
+			data-furina-agent-caught={report.aiAgent.matchedToken}
+		>
+			<div class="furina-agent-bubble-head">
+				<span class="furina-agent-tag">
+					抓到 AI 小爬虫 · {report.aiAgent.name}
+				</span>
+				<button
+					type="button"
+					class="furina-agent-bubble-close"
+					aria-label="收起彩蛋提示"
+					onclick={() => (agentBubbleDismissed = true)}
+				>
+					✕
+				</button>
+			</div>
+			<p class="furina-agent-bubble-text">{report.aiAgent.bubbleMessage}</p>
+		</div>
+	{/if}
+
 	<button
 		type="button"
 		class="furina-capsule"
 		class:is-scanning={status === "scanning"}
 		class:is-ready={status === "ready"}
+		class:is-agent={aiAgentCaught}
 		aria-busy={status === "scanning"}
-		aria-label={status === "ready" ? "芙芙找到你啦！点击查看芙芙眼中的你" : "芙芙正在看你"}
+		aria-label={status === "ready"
+			? aiAgentCaught
+				? `抓到一只 AI 小爬虫：${report?.aiAgent?.name}！点击查看芙芙彩蛋`
+				: "芙芙找到你啦！点击查看芙芙眼中的你"
+			: "芙芙正在看你"}
 		onclick={handleCapsuleClick}
 	>
 		<!-- 外部水韵流光晕 -->
@@ -232,6 +264,8 @@ const groupedItems = $derived.by(() => {
 				<span class="furina-title">
 					{#if status === "scanning"}
 						芙芙正在看你......
+					{:else if aiAgentCaught}
+						抓到 AI 小爬虫啦！
 					{:else}
 						芙芙找到你啦！
 					{/if}
@@ -240,6 +274,8 @@ const groupedItems = $derived.by(() => {
 				<span class="furina-sub">
 					{#if status === "scanning"}
 						正在轻声感知你的足迹
+					{:else if aiAgentCaught && report?.aiAgent}
+						当场捕获 {report.aiAgent.name} · 点我领彩蛋
 					{:else if report && report.summary.contradictionCount > 0}
 						发现 {report.summary.contradictionCount} 处小破绽 · 点我查看
 					{:else}
@@ -280,10 +316,14 @@ const groupedItems = $derived.by(() => {
 						<svg viewBox="0 0 24 24" fill="currentColor" width="14" height="14" aria-hidden="true">
 							<path d="M12 2L14.4 8.6L21 11L14.4 13.4L12 20L9.6 13.4L3 11L9.6 8.6L12 2Z" />
 						</svg>
-						芙芙の元素视野
+						{aiAgentCaught ? "芙芙の元素视野 · 捕获 AI 小爬虫" : "芙芙の元素视野"}
 					</span>
 					<div class="furina-modal-title-row">
-						<h3 id="furina-who-modal-title">芙芙找到你啦！</h3>
+						<h3 id="furina-who-modal-title">
+							{aiAgentCaught && report.aiAgent
+								? `抓到一只 ${report.aiAgent.name} 啦！`
+								: "芙芙找到你啦！"}
+						</h3>
 						{#if report.summary.coordinates}
 							<span
 								class="furina-coords-badge furina-mono"
@@ -334,6 +374,16 @@ const groupedItems = $derived.by(() => {
 			</header>
 
 			<div class="furina-modal-body">
+				{#if report.aiAgent?.detected}
+					<section class="furina-section furina-agent-card">
+						<div class="furina-agent-card-top">
+							<span class="furina-agent-card-badge">当场捕获 · AI 小爬虫彩蛋</span>
+							<span class="furina-agent-token furina-mono">{report.aiAgent.matchedToken}</span>
+						</div>
+						<p class="furina-agent-card-note">{report.aiAgent.easterEggNote}</p>
+					</section>
+				{/if}
+
 				<!-- 芙芙画像段落 -->
 				<section class="furina-section furina-portrait-card">
 					<div class="furina-section-label">芙芙眼中的你</div>
@@ -532,9 +582,146 @@ const groupedItems = $derived.by(() => {
 		bottom: 1.5rem;
 		z-index: 999;
 		display: flex;
-		justify-content: center;
-		align-items: center;
+		flex-direction: column;
+		justify-content: flex-end;
+		align-items: flex-start;
+		gap: 0.6rem;
 		pointer-events: none;
+	}
+
+	/* 捕获到 AI 小爬虫时在胶囊上方自动冒出的芙芙气泡（不点胶囊也能直接被 Agent 看到） */
+	.furina-agent-bubble {
+		position: relative;
+		width: min(268px, calc(100vw - 2.5rem));
+		padding: 0.7rem 0.85rem;
+		border-radius: 1rem 1rem 1rem 0.25rem;
+		background: rgba(255, 255, 255, 0.9);
+		backdrop-filter: blur(18px) saturate(160%);
+		-webkit-backdrop-filter: blur(18px) saturate(160%);
+		border: 1px solid rgba(168, 85, 247, 0.42);
+		box-shadow:
+			0 12px 30px rgba(79, 70, 229, 0.18),
+			0 0 0 1px rgba(255, 255, 255, 0.5) inset;
+		color: #0f172a;
+		pointer-events: auto;
+	}
+
+	:global(.dark) .furina-agent-bubble {
+		background: rgba(15, 23, 42, 0.88);
+		border-color: rgba(192, 132, 252, 0.42);
+		color: #f1f5f9;
+		box-shadow: 0 14px 34px rgba(2, 6, 23, 0.58);
+	}
+
+	.furina-agent-bubble-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		margin-bottom: 0.3rem;
+	}
+
+	.furina-agent-tag {
+		font-size: 0.72rem;
+		font-weight: 700;
+		color: #7c3aed;
+	}
+
+	:global(.dark) .furina-agent-tag {
+		color: #d8b4fe;
+	}
+
+	.furina-agent-bubble-close {
+		border: 0;
+		background: transparent;
+		color: inherit;
+		opacity: 0.55;
+		font-size: 0.75rem;
+		cursor: pointer;
+		padding: 0.1rem 0.25rem;
+		line-height: 1;
+	}
+
+	.furina-agent-bubble-close:hover {
+		opacity: 1;
+	}
+
+	.furina-agent-bubble-text {
+		margin: 0;
+		font-size: 0.78rem;
+		line-height: 1.55;
+	}
+
+	.furina-capsule.is-ready.is-agent .furina-ring {
+		background: conic-gradient(
+			from var(--furina-angle),
+			#a855f7 0deg,
+			#38bdf8 90deg,
+			#f59e0b 180deg,
+			#ec4899 270deg,
+			#a855f7 360deg
+		);
+	}
+
+	.furina-agent-card {
+		padding: 0.95rem 1.1rem;
+		border-radius: 1rem;
+		background: linear-gradient(
+			135deg,
+			rgba(168, 85, 247, 0.14),
+			rgba(56, 189, 248, 0.14),
+			rgba(245, 158, 11, 0.1)
+		);
+		border: 1px solid rgba(168, 85, 247, 0.35);
+	}
+
+	:global(.dark) .furina-agent-card {
+		background: linear-gradient(
+			135deg,
+			rgba(168, 85, 247, 0.22),
+			rgba(56, 189, 248, 0.16),
+			rgba(245, 158, 11, 0.12)
+		);
+		border-color: rgba(192, 132, 252, 0.36);
+	}
+
+	.furina-agent-card-top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+
+	.furina-agent-card-badge {
+		font-size: 0.76rem;
+		font-weight: 700;
+		color: #7c3aed;
+	}
+
+	:global(.dark) .furina-agent-card-badge {
+		color: #e9d5ff;
+	}
+
+	.furina-agent-token {
+		padding: 0.12rem 0.5rem;
+		border-radius: 9999px;
+		font-size: 0.72rem;
+		font-weight: 600;
+		background: rgba(168, 85, 247, 0.14);
+		color: #6d28d9;
+	}
+
+	:global(.dark) .furina-agent-token {
+		background: rgba(192, 132, 252, 0.2);
+		color: #f3e8ff;
+	}
+
+	.furina-agent-card-note {
+		margin: 0.3rem 0 0;
+		font-size: 0.9rem;
+		line-height: 1.75;
+		font-weight: 500;
 	}
 
 	/* 严格 2:1 饱满大胶囊 */

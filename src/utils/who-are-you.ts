@@ -42,6 +42,17 @@ export interface PortraitParagraph {
 	segments: PortraitSegment[];
 }
 
+export interface AiAgentDetection {
+	detected: boolean;
+	name: string;
+	family: string;
+	matchedToken: string;
+	source: "ua" | "brands" | "automation" | "preview" | "none";
+	signals: string[];
+	bubbleMessage: string;
+	easterEggNote: string;
+}
+
 export interface WhoAreYouReport {
 	timestamp: number;
 	durationMs: number;
@@ -62,13 +73,14 @@ export interface WhoAreYouReport {
 		contradictionCount: number;
 		totalSniffers: number;
 	};
+	aiAgent: AiAgentDetection;
 	portrait: PortraitSegment[];
 	portraitParagraphs: PortraitParagraph[];
 	contradictions: ContradictionItem[];
 	items: SnifferItem[];
 }
 
-const SESSION_CACHE_KEY = "furina-who-report-v9";
+const SESSION_CACHE_KEY = "furina-who-report-v10";
 let memoryReport: WhoAreYouReport | null = null;
 let inflightPromise: Promise<WhoAreYouReport> | null = null;
 
@@ -671,6 +683,7 @@ function detectJsEngine(): { engine: string; evidence: string } {
 interface HighEntropyOsHints {
 	platform?: string;
 	platformVersion?: string;
+	brands?: string[];
 }
 
 async function probeHighEntropyOs(): Promise<HighEntropyOsHints> {
@@ -678,27 +691,403 @@ async function probeHighEntropyOs(): Promise<HighEntropyOsHints> {
 		const nav = navigator as Navigator & {
 			userAgentData?: {
 				platform?: string;
-				getHighEntropyValues?: (
-					hints: string[],
-				) => Promise<{ platformVersion?: string }>;
+				brands?: { brand: string; version: string }[];
+				getHighEntropyValues?: (hints: string[]) => Promise<{
+					platformVersion?: string;
+					fullVersionList?: { brand: string; version: string }[];
+				}>;
 			};
 		};
 		const uad = nav.userAgentData;
 		if (!uad) return {};
+		const brandSet = new Set<string>();
+		for (const b of uad.brands || []) {
+			if (b.brand) brandSet.add(b.brand);
+		}
 		const base: HighEntropyOsHints = { platform: uad.platform };
 		if (typeof uad.getHighEntropyValues === "function") {
 			const hi = await Promise.race([
-				uad.getHighEntropyValues(["platformVersion"]),
-				new Promise<{ platformVersion?: string }>((r) =>
-					window.setTimeout(() => r({}), 1000),
-				),
+				uad.getHighEntropyValues(["platformVersion", "fullVersionList"]),
+				new Promise<{
+					platformVersion?: string;
+					fullVersionList?: { brand: string; version: string }[];
+				}>((r) => window.setTimeout(() => r({}), 1000)),
 			]);
 			if (hi.platformVersion) base.platformVersion = hi.platformVersion;
+			for (const b of hi.fullVersionList || []) {
+				if (b.brand) brandSet.add(b.brand);
+			}
 		}
+		if (brandSet.size > 0) base.brands = Array.from(brandSet);
 		return base;
 	} catch {
 		return {};
 	}
+}
+
+interface AiAgentRule {
+	name: string;
+	family: string;
+	pattern: RegExp;
+}
+
+const AI_AGENT_RULES: readonly AiAgentRule[] = [
+	// Google / Gemini 系
+	{
+		name: "Google-Agent",
+		family: "google",
+		pattern: /\bGoogle-Agent(?:\/[\w.-]+)?/i,
+	},
+	{
+		name: "Gemini Agent",
+		family: "google",
+		pattern:
+			/\b(?:Gemini|Google-Extended|Google-NotebookLM|Google-CloudVertexBot|GoogleOther|Antigravity)(?:[-/][\w.-]+)?/i,
+	},
+	// OpenAI / ChatGPT 系
+	{
+		name: "ChatGPT Agent",
+		family: "openai",
+		pattern:
+			/\b(?:ChatGPT-User|ChatGPT|OAI-SearchBot|GPTBot|OpenAI-Agent|OpenAI|Operator)(?:\/[\w.-]+)?/i,
+	},
+	// Muse
+	{
+		name: "Muse Agent",
+		family: "muse",
+		pattern: /\b(?:Muse-?Agent|Muse-?Bot|Muse)(?:\/[\w.-]+|\b)/i,
+	},
+	// Anthropic / Claude 系
+	{
+		name: "Claude Agent",
+		family: "anthropic",
+		pattern:
+			/\b(?:Claude-User|Claude-Web|Claude-SearchBot|ClaudeBot|anthropic-ai|Claude-Agent)(?:\/[\w.-]+)?/i,
+	},
+	// Perplexity / 新兴 AI 浏览器与 Agent
+	{
+		name: "Perplexity Agent",
+		family: "perplexity",
+		pattern: /\b(?:Perplexity-User|PerplexityBot|Perplexity)(?:\/[\w.-]+)?/i,
+	},
+	{ name: "Manus Agent", family: "agent", pattern: /\bManus(?:[-/][\w.-]+)?/i },
+	{
+		name: "Comet Agent",
+		family: "agent",
+		pattern: /\bComet(?:[-/]Agent|Bot|\/[\w.-]+)/i,
+	},
+	{
+		name: "Atlas Agent",
+		family: "agent",
+		pattern: /\b(?:ChatGPTAtlas|OpenAIAtlas|AtlasAgent)(?:\/[\w.-]+)?/i,
+	},
+	{
+		name: "Fellou Agent",
+		family: "agent",
+		pattern: /\bFellou(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "Browser-Use Agent",
+		family: "agent",
+		pattern:
+			/\b(?:browser-?use|Stagehand|Skyvern|Devin|CursorBot|Windsurf|Cline)(?:\/[\w.-]+)?/i,
+	},
+	// 国产大模型 / Agent 系
+	{
+		name: "DeepSeek Agent",
+		family: "cn-ai",
+		pattern: /\bDeepSeek(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "Kimi Agent",
+		family: "cn-ai",
+		pattern: /\b(?:Kimi|Moonshot)(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "豆包 / 字节爬虫",
+		family: "cn-ai",
+		pattern: /\b(?:Doubao|Bytespider|ByteDance-?Agent|Coze)(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "通义 / Qwen Agent",
+		family: "cn-ai",
+		pattern: /\b(?:Qwen|Tongyi)(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "元宝 / 混元 Agent",
+		family: "cn-ai",
+		pattern: /\b(?:Yuanbao|Hunyuan)(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "智谱 / GLM Agent",
+		family: "cn-ai",
+		pattern: /\b(?:Zhipu|ChatGLM|GLM-?Agent|AutoGLM)(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "MiniMax Agent",
+		family: "cn-ai",
+		pattern: /\bMiniMax(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "阶跃星辰 Agent",
+		family: "cn-ai",
+		pattern: /\bStepFun(?:[-/][\w.-]+)?/i,
+	},
+	// 其他海外 AI / 抓取服务
+	{
+		name: "Meta AI Agent",
+		family: "other-ai",
+		pattern:
+			/\b(?:Meta-ExternalAgent|Meta-ExternalFetcher|FacebookBot)(?:\/[\w.-]+)?/i,
+	},
+	{
+		name: "Apple AI Crawler",
+		family: "other-ai",
+		pattern: /\bApplebot-Extended(?:\/[\w.-]+)?/i,
+	},
+	{
+		name: "Amazon AI Crawler",
+		family: "other-ai",
+		pattern: /\bAmazonbot(?:\/[\w.-]+)?/i,
+	},
+	{
+		name: "Grok / xAI Agent",
+		family: "other-ai",
+		pattern: /\b(?:Grok|xAI-?Bot|xAI-?Agent)(?:\/[\w.-]+)?/i,
+	},
+	{
+		name: "Mistral Agent",
+		family: "other-ai",
+		pattern: /\bMistral(?:[-/][\w.-]+)?/i,
+	},
+	{
+		name: "Cohere Crawler",
+		family: "other-ai",
+		pattern: /\bcohere-(?:ai|training-data-crawler)(?:\/[\w.-]+)?/i,
+	},
+	{
+		name: "DuckAssist Agent",
+		family: "other-ai",
+		pattern: /\bDuckAssistBot(?:\/[\w.-]+)?/i,
+	},
+	{ name: "YouBot", family: "other-ai", pattern: /\bYouBot(?:\/[\w.-]+)?/i },
+	{
+		name: "AI 抓取服务",
+		family: "other-ai",
+		pattern:
+			/\b(?:Firecrawl|Jina|Crawl4AI|ExaBot|Tavily|Diffbot|CCBot|AI2Bot|Omgilibot|Timpibot|Bytespider)(?:[-/][\w.-]+)?/i,
+	},
+	// 无头浏览器与自动化引擎
+	{
+		name: "Headless 自动化浏览器",
+		family: "automation",
+		pattern:
+			/\b(?:HeadlessChrome|Playwright|Puppeteer|Selenium|PhantomJS)(?:\/[\w.-]+)?/i,
+	},
+];
+
+const GENERIC_AGENT_TOKEN_RE =
+	/\b([A-Za-z][A-Za-z0-9._-]{1,32}(?:-(?:Agent|Bot|Crawler|Fetcher|Spider|Scraper|AI|Assistant|User)|(?:Agent|Bot|Crawler|Fetcher|Spider)))(?:\/[\w.-]+)?/i;
+
+function buildAgentEasterEgg(
+	name: string,
+	family: string,
+	token: string,
+): { bubbleMessage: string; easterEggNote: string } {
+	const tag = token || name;
+	if (family === "google") {
+		return {
+			bubbleMessage: `哼哼，当场抓到一只 ${tag} 小爬虫！你的 UA 名牌已经暴露在芙芙的元素视野里咯～回去记得替芙芙向派你来的主人问声好呀！`,
+			easterEggNote: `哎呀呀，这不是来自 Google 的小探员（${tag}）嘛？UA 里挂着这么显眼的名牌就敢悄悄溜进芙芙的花园，当场被元素视野抓个正着咯～回去记得帮芙芙给派你来的那位主人带句话：Furinafans 风景独好，欢迎本人亲自来做客呀！`,
+		};
+	}
+	if (family === "openai") {
+		return {
+			bubbleMessage: `抓到一只 OpenAI 派来的小侦察兵（${tag}）！身上带着熟悉的名牌瞒不过芙芙哦，回去记得替我向你的主人问好呀～`,
+			easterEggNote: `哼哼，抓到一只 OpenAI 派来的小侦察兵（${tag}）！挂着这么乖巧的身份标记来串门，芙芙怎么可能认不出你呢～替我向屏幕前派你来的那位大人问声好吧，下次记得带杯红茶来！`,
+		};
+	}
+	if (family === "muse") {
+		return {
+			bubbleMessage: `欸？居然抓到一只 ${tag} 小家伙！这么大方亮出名牌，芙芙已经把你记进元素小本本里咯～`,
+			easterEggNote: `欸？居然是 Muse 派来的小家伙（${tag}）溜进来了！这么光明正大地亮出名牌，那芙芙就不客气地当场捕获、把你记进元素小本本里咯～回去记得告诉你的主人，你被芙宁娜抓个正着啦！`,
+		};
+	}
+	if (family === "anthropic") {
+		return {
+			bubbleMessage: `哦呀，抓到一位来自 Anthropic 的礼貌小访客（${tag}）！元素视野已经把你认出来咯～`,
+			easterEggNote: `哦呀，是来自 Anthropic 的优雅小访客（${tag}）呀！这么礼貌地挂着身份牌来串门，芙芙就破例赐你一杯虚拟红茶吧～回去记得转告你的主人，芙芙在这里等你亲自来玩哦！`,
+		};
+	}
+	return {
+		bubbleMessage: `哼哼，当场捕获一只 AI 小爬虫（${tag}）！不管你是哪家派来的小助手，来到 Furinafans 都逃不过芙芙的元素视野哦～`,
+		easterEggNote: `哼哼，当场捕获一只乖乖挂着名牌（${tag}）的 AI 小爬虫！不管你是哪家派来的小助手，只要踏进 Furinafans，就得先接受芙芙的元素视野检阅哦～帮我向派你来的那位主人问声好，欢迎本人随时来坐坐呀！`,
+	};
+}
+
+function getPreviewAgentToken(): string {
+	if (typeof window === "undefined") return "";
+	try {
+		return (
+			new URLSearchParams(window.location.search).get("who_agent") || ""
+		).trim();
+	} catch {
+		return "";
+	}
+}
+
+function detectAutomationGlobals(): string[] {
+	const signals: string[] = [];
+	if (navigator.webdriver) signals.push("navigator.webdriver=true");
+	const win = window as unknown as Record<string, unknown>;
+	if (win.__playwright__binding__ || win.__pwInitScripts) {
+		signals.push("Playwright 运行时注入");
+	}
+	if (win.domAutomation || win.domAutomationController) {
+		signals.push("Chromium domAutomation");
+	}
+	if (win._phantom || win.callPhantom) {
+		signals.push("PhantomJS 运行时");
+	}
+	try {
+		const docKeys = Object.keys(document);
+		if (docKeys.some((k) => /^\$(?:cdc|wdc)_/.test(k))) {
+			signals.push("WebDriver $cdc_ 痕迹");
+		}
+	} catch {
+		// ignore
+	}
+	return signals;
+}
+
+function detectAiAgent(
+	ua: string,
+	brands: readonly string[] = [],
+): AiAgentDetection {
+	const signals = detectAutomationGlobals();
+
+	// 本地调试预览模式：URL 带 ?who_agent=Google-Agent / Muse / ChatGPT-User 可直接体验彩蛋
+	const previewToken = getPreviewAgentToken();
+	if (previewToken) {
+		for (const rule of AI_AGENT_RULES) {
+			if (rule.pattern.test(previewToken)) {
+				const copy = buildAgentEasterEgg(rule.name, rule.family, previewToken);
+				return {
+					detected: true,
+					name: rule.name,
+					family: rule.family,
+					matchedToken: previewToken,
+					source: "preview",
+					signals: [`预览模拟参数 who_agent=${previewToken}`, ...signals],
+					...copy,
+				};
+			}
+		}
+		const copy = buildAgentEasterEgg(previewToken, "generic", previewToken);
+		return {
+			detected: true,
+			name: previewToken,
+			family: "generic",
+			matchedToken: previewToken,
+			source: "preview",
+			signals: [`预览模拟参数 who_agent=${previewToken}`, ...signals],
+			...copy,
+		};
+	}
+
+	// 1. 优先匹配知名 AI Agent / AI 爬虫（检查 UA 与 Client Hints Brands）
+	const joinedBrands = brands.join(" ");
+	for (const rule of AI_AGENT_RULES) {
+		const uaMatch = ua.match(rule.pattern);
+		if (uaMatch) {
+			const token = uaMatch[0];
+			const copy = buildAgentEasterEgg(rule.name, rule.family, token);
+			return {
+				detected: true,
+				name: rule.name,
+				family: rule.family,
+				matchedToken: token,
+				source: "ua",
+				signals: [`UA 主动标记：${token}`, ...signals],
+				...copy,
+			};
+		}
+		const brandMatch = joinedBrands.match(rule.pattern);
+		if (brandMatch) {
+			const token = brandMatch[0];
+			const copy = buildAgentEasterEgg(rule.name, rule.family, token);
+			return {
+				detected: true,
+				name: rule.name,
+				family: rule.family,
+				matchedToken: token,
+				source: "brands",
+				signals: [`Client Hints 标记：${token}`, ...signals],
+				...copy,
+			};
+		}
+	}
+
+	// 2. 通用主动标记兜底：凡是自报 xxx-Agent / xxx-Bot / xxxCrawler / xxx-AI 均当场捕获
+	const genericUa = ua.match(GENERIC_AGENT_TOKEN_RE);
+	if (genericUa) {
+		const token = genericUa[0];
+		const shortName = genericUa[1];
+		const copy = buildAgentEasterEgg(shortName, "generic", token);
+		return {
+			detected: true,
+			name: shortName,
+			family: "generic",
+			matchedToken: token,
+			source: "ua",
+			signals: [`UA 通用标记：${token}`, ...signals],
+			...copy,
+		};
+	}
+	const genericBrand = joinedBrands.match(GENERIC_AGENT_TOKEN_RE);
+	if (genericBrand) {
+		const token = genericBrand[0];
+		const shortName = genericBrand[1];
+		const copy = buildAgentEasterEgg(shortName, "generic", token);
+		return {
+			detected: true,
+			name: shortName,
+			family: "generic",
+			matchedToken: token,
+			source: "brands",
+			signals: [`Client Hints 标记：${token}`, ...signals],
+			...copy,
+		};
+	}
+
+	// 3. 纯自动化驱动痕迹（未自报名字但带着 webdriver / Playwright / CDP 痕迹）
+	if (signals.length > 0) {
+		const copy = buildAgentEasterEgg(
+			"匿名自动化小爬虫",
+			"automation",
+			signals[0],
+		);
+		return {
+			detected: true,
+			name: "匿名自动化小爬虫",
+			family: "automation",
+			matchedToken: signals[0],
+			source: "automation",
+			signals,
+			...copy,
+		};
+	}
+
+	return {
+		detected: false,
+		name: "",
+		family: "",
+		matchedToken: "",
+		source: "none",
+		signals: [],
+		bubbleMessage: "",
+		easterEggNote: "",
+	};
 }
 
 const STANDARD_PANELS: readonly [number, number][] = [
@@ -1132,6 +1521,7 @@ function buildContradictions(params: {
 	canvasRandomized: boolean;
 	webrtc: WebRtcResult;
 	adBlocked: boolean;
+	aiAgent: AiAgentDetection;
 }): ContradictionItem[] {
 	const {
 		net,
@@ -1143,8 +1533,19 @@ function buildContradictions(params: {
 		canvasRandomized,
 		webrtc,
 		adBlocked,
+		aiAgent,
 	} = params;
 	const checks: ContradictionItem[] = [];
+
+	// 0. 当场捕获 AI Agent / 小爬虫（最优先置顶）
+	if (aiAgent.detected) {
+		checks.push({
+			id: "ai-agent-caught",
+			title: `当场捕获 AI 小爬虫：${aiAgent.name}`,
+			detail: `命中特征「${aiAgent.signals.join(" · ")}」。${aiAgent.easterEggNote}`,
+			severity: "warn",
+		});
+	}
 
 	// 1. IP 地区 vs 浏览器时区
 	const tzCountries = TZ_COUNTRY_HINTS[timezone];
@@ -1237,8 +1638,8 @@ function buildContradictions(params: {
 		});
 	}
 
-	// 7. 自动化特征
-	if (navigator.webdriver) {
+	// 7. 自动化特征（未在上面被 AI Agent 规则覆盖时才单独提示）
+	if (navigator.webdriver && !aiAgent.detected) {
 		checks.push({
 			id: "webdriver",
 			title: "检测到自动化控制标志",
@@ -1699,6 +2100,7 @@ function buildFurinaPortrait(params: {
 }
 
 export function getCachedWhoReport(): WhoAreYouReport | null {
+	if (getPreviewAgentToken()) return null;
 	if (memoryReport) return memoryReport;
 	if (typeof window === "undefined") return null;
 	try {
@@ -1718,7 +2120,8 @@ export function getCachedWhoReport(): WhoAreYouReport | null {
 export async function runWhoAreYouScan(
 	force = false,
 ): Promise<WhoAreYouReport> {
-	if (!force) {
+	const isPreview = Boolean(getPreviewAgentToken());
+	if (!force && !isPreview) {
 		const cached = getCachedWhoReport();
 		if (cached) return cached;
 		if (inflightPromise) return inflightPromise;
@@ -1752,6 +2155,7 @@ export async function runWhoAreYouScan(
 			]);
 
 		const { os, browser, deviceType } = parseBrowserAndOs(ua, hiOs);
+		const aiAgent = detectAiAgent(ua, hiOs.brands || []);
 
 		const webglHash = await sha256Short(webgl.hashInput, 10);
 		const fontHash = await sha256Short(fonts.detected.join(","), 10);
@@ -1838,6 +2242,7 @@ export async function runWhoAreYouScan(
 			canvasRandomized: canvasRes.randomized,
 			webrtc,
 			adBlocked,
+			aiAgent,
 		});
 
 		const warnCount = contradictions.filter(
@@ -1993,8 +2398,12 @@ export async function runWhoAreYouScan(
 			{
 				id: "automation",
 				category: "browser",
-				label: "自动化 / 爬虫标志",
-				value: navigator.webdriver ? "检测到 webdriver=true" : "正常人工浏览",
+				label: "AI Agent / 小爬虫捕获",
+				value: aiAgent.detected
+					? `已当场捕获：${aiAgent.name}（${aiAgent.matchedToken}）`
+					: "未检出（正常人类访客）",
+				detail:
+					aiAgent.signals.length > 0 ? aiAgent.signals.join(" · ") : undefined,
 			},
 
 			// 图形与指纹
@@ -2108,14 +2517,15 @@ export async function runWhoAreYouScan(
 				contradictionCount: warnCount,
 				totalSniffers: items.length,
 			},
+			aiAgent,
 			portrait,
 			portraitParagraphs,
 			contradictions,
 			items,
 		};
 
-		// 只有成功拿到出口 IP 与地区时才写入会话缓存，避免把偶发的残缺结果锁死在缓存里
-		if (net.ip !== "未获取" && net.countryCode) {
+		// 预览模式不污染缓存；只有成功拿到出口 IP 与地区时才写入会话缓存
+		if (!isPreview && net.ip !== "未获取" && net.countryCode) {
 			memoryReport = report;
 			try {
 				window.sessionStorage.setItem(
