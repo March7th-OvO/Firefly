@@ -103,7 +103,7 @@ export interface WhoAreYouReport {
 	items: SnifferItem[];
 }
 
-const SESSION_CACHE_KEY = "furina-who-report-v12";
+const SESSION_CACHE_KEY = "furina-who-report-v13";
 const LAST_VISIT_STORAGE_KEY = "furina-who-last-visit-v1";
 let memoryReport: WhoAreYouReport | null = null;
 let inflightPromise: Promise<WhoAreYouReport> | null = null;
@@ -1516,21 +1516,54 @@ function renderCanvasDataUrl(): string {
 	return canvas.toDataURL();
 }
 
+function detectCanvasPixelNoise(): boolean {
+	try {
+		const cv = document.createElement("canvas");
+		cv.width = 32;
+		cv.height = 32;
+		const x = cv.getContext("2d");
+		if (!x) return false;
+		x.fillStyle = "rgb(100,150,200)";
+		x.fillRect(0, 0, 16, 32);
+		x.fillStyle = "rgb(200,90,40)";
+		x.fillRect(16, 0, 16, 32);
+		const px = x.getImageData(0, 0, 32, 32).data;
+		for (let i = 0; i < px.length; i += 4) {
+			const col = (i >> 2) % 32;
+			const expected = col < 16 ? [100, 150, 200, 255] : [200, 90, 40, 255];
+			if (
+				px[i] !== expected[0] ||
+				px[i + 1] !== expected[1] ||
+				px[i + 2] !== expected[2] ||
+				px[i + 3] !== expected[3]
+			) {
+				return true;
+			}
+		}
+		return false;
+	} catch {
+		return false;
+	}
+}
+
 async function probeCanvas(): Promise<{
 	hash: string;
 	randomized: boolean;
+	pixelNoised: boolean;
 }> {
 	try {
 		const d1 = renderCanvasDataUrl();
 		const d2 = renderCanvasDataUrl();
 		const h1 = await sha256Short(d1, 10);
 		const h2 = await sha256Short(d2, 10);
+		const pixelNoised = detectCanvasPixelNoise();
 		return {
 			hash: h1,
-			randomized: h1 !== h2,
+			randomized: h1 !== h2 || pixelNoised,
+			pixelNoised,
 		};
 	} catch {
-		return { hash: "受限", randomized: false };
+		return { hash: "受限", randomized: false, pixelNoised: false };
 	}
 }
 
@@ -1569,56 +1602,112 @@ async function probeAudio(): Promise<string> {
 	}
 }
 
-function probeFonts(): {
+interface FontProbeResult {
 	detected: string[];
 	devFonts: string[];
+	designFonts: string[];
+	officeFonts: string[];
 	cjkFonts: string[];
+	jobHint: { kind: "dev" | "design" | "office" | "none"; matched: string[] };
 	summary: string;
-} {
+}
+
+function probeFonts(osName = ""): FontProbeResult {
+	// 对齐原版 who-are-you 的 46 款字体候选集
 	const candidates = [
-		"PingFang SC",
-		"Microsoft YaHei",
-		"Source Han Sans SC",
-		"Noto Sans CJK SC",
-		"Hiragino Sans GB",
 		"Segoe UI",
-		"SF Pro Display",
+		"Calibri",
+		"Cambria",
+		"Consolas",
+		"Microsoft YaHei",
+		"SimSun",
+		"Microsoft JhengHei",
+		"Yu Gothic",
+		"Meiryo",
+		"MS Gothic",
+		"Malgun Gothic",
+		"Leelawadee UI",
+		"Nirmala UI",
 		"Helvetica Neue",
-		"JetBrains Mono",
-		"Fira Code",
-		"Cascadia Code",
-		"Consolas",
+		"PingFang SC",
+		"PingFang TC",
+		"Hiragino Sans",
+		"Apple SD Gothic Neo",
 		"Menlo",
-		"Monaco",
+		"Avenir",
+		"Songti SC",
 		"Ubuntu",
+		"DejaVu Sans",
+		"Liberation Sans",
+		"Noto Sans CJK SC",
+		"WenQuanYi Micro Hei",
+		"Cantarell",
 		"Roboto",
-		"Sarasa Gothic SC",
-	];
-	const devSet = new Set([
+		"Noto Color Emoji",
+		"Aptos",
+		"Myriad Pro",
+		"Minion Pro",
+		"Source Han Sans",
+		"Adobe Clean",
 		"JetBrains Mono",
 		"Fira Code",
 		"Cascadia Code",
-		"Consolas",
-		"Menlo",
-		"Monaco",
-		"Sarasa Gothic SC",
-	]);
+		"Source Code Pro",
+		"Hack",
+		"Inconsolata",
+		"Comic Sans MS",
+		"Arial",
+		"Times New Roman",
+		"Courier New",
+		"Verdana",
+		"Georgia",
+	];
+	const isWindows = /^Windows/i.test(osName);
+	// 对齐原版 infer.mjs fontHints：Windows 预装 Calibri / Cambria / Cascadia Code，不作为职业线索误判
+	const winBuiltins = new Set(["Calibri", "Cambria", "Cascadia Code"]);
+	const devCandidates = [
+		"JetBrains Mono",
+		"Fira Code",
+		"Cascadia Code",
+		"Source Code Pro",
+		"Hack",
+		"Inconsolata",
+	];
+	const designCandidates = [
+		"Myriad Pro",
+		"Minion Pro",
+		"Adobe Clean",
+		"Source Han Sans",
+	];
+	const officeCandidates = ["Calibri", "Cambria"];
 	const cjkSet = new Set([
 		"PingFang SC",
+		"PingFang TC",
 		"Microsoft YaHei",
-		"Source Han Sans SC",
+		"Microsoft JhengHei",
+		"SimSun",
+		"Source Han Sans",
 		"Noto Sans CJK SC",
-		"Hiragino Sans GB",
-		"Sarasa Gothic SC",
+		"WenQuanYi Micro Hei",
+		"Hiragino Sans",
+		"Songti SC",
 	]);
 
 	try {
 		const canvas = document.createElement("canvas");
 		const ctx = canvas.getContext("2d");
 		if (!ctx) {
-			return { detected: [], devFonts: [], cjkFonts: [], summary: "无法测量" };
+			return {
+				detected: [],
+				devFonts: [],
+				designFonts: [],
+				officeFonts: [],
+				cjkFonts: [],
+				jobHint: { kind: "none", matched: [] },
+				summary: "无法测量",
+			};
 		}
-		const sample = "mmmmmmmmmmlli中国字体123";
+		const sample = "mmmmmmmmmlli你是谁あア한1WO@";
 		const bases = ["monospace", "sans-serif", "serif"];
 		const baseWidths: Record<string, number> = {};
 		for (const base of bases) {
@@ -1637,76 +1726,199 @@ function probeFonts(): {
 			}
 			if (found) detected.push(font);
 		}
-		const devFonts = detected.filter((f) => devSet.has(f));
+		const devFonts = detected.filter(
+			(f) => devCandidates.includes(f) && !(isWindows && winBuiltins.has(f)),
+		);
+		const designFonts = detected.filter((f) => designCandidates.includes(f));
+		const officeFonts = detected.filter(
+			(f) => officeCandidates.includes(f) && !(isWindows && winBuiltins.has(f)),
+		);
 		const cjkFonts = detected.filter((f) => cjkSet.has(f));
+
+		const jobHint: FontProbeResult["jobHint"] =
+			devFonts.length > 0
+				? { kind: "dev", matched: devFonts }
+				: designFonts.length > 0
+					? { kind: "design", matched: designFonts }
+					: officeFonts.length > 0
+						? { kind: "office", matched: officeFonts }
+						: { kind: "none", matched: [] };
+
 		const summary =
 			detected.length > 0
-				? `命中 ${detected.length}/${candidates.length} 款常见字体`
+				? `测了 ${candidates.length} 种，装了 ${detected.length} 种`
 				: "未命中常见本地字体（可能启用字体隐私限制）";
-		return { detected, devFonts, cjkFonts, summary };
+		return {
+			detected,
+			devFonts,
+			designFonts,
+			officeFonts,
+			cjkFonts,
+			jobHint,
+			summary,
+		};
 	} catch {
-		return { detected: [], devFonts: [], cjkFonts: [], summary: "测量受限" };
+		return {
+			detected: [],
+			devFonts: [],
+			designFonts: [],
+			officeFonts: [],
+			cjkFonts: [],
+			jobHint: { kind: "none", matched: [] },
+			summary: "测量受限",
+		};
 	}
 }
 
-function detectAdBlocker(): boolean {
+interface AdBlockProbeResult {
+	blocked: boolean;
+	method: "dom" | "network" | "none";
+}
+
+async function probeHeadReachable(
+	url: string,
+	timeoutMs = 3000,
+): Promise<boolean | null> {
+	const controller = new AbortController();
+	const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 	try {
-		const bait = document.createElement("div");
-		bait.className = "adsbox ad-banner pub_300x250 text-ad";
-		bait.style.cssText =
-			"position:absolute;top:-9999px;left:-9999px;width:10px;height:10px;pointer-events:none;";
-		document.body.appendChild(bait);
-		const style = window.getComputedStyle(bait);
-		const blocked =
-			bait.offsetHeight === 0 ||
-			style.display === "none" ||
-			style.visibility === "hidden";
-		bait.remove();
-		return blocked;
-	} catch {
+		await fetch(url, {
+			method: "HEAD",
+			mode: "no-cors",
+			cache: "no-store",
+			credentials: "omit",
+			signal: controller.signal,
+		});
+		return true;
+	} catch (err) {
+		if (err instanceof DOMException && err.name === "AbortError") {
+			return null;
+		}
 		return false;
+	} finally {
+		window.clearTimeout(timer);
 	}
+}
+
+/**
+ * 与原版 who-are-you 一致的双诱饵广告拦截检测：
+ * 1) DOM 诱饵（等 120ms 给拦截扩展注入隐藏样式）
+ * 2) 网络对照诱饵（pagead2.googlesyndication.com vs www.google.com/generate_204）
+ */
+async function probeAdBlocker(): Promise<AdBlockProbeResult> {
+	let domHidden = false;
+	let bait: HTMLDivElement | null = null;
+	try {
+		bait = document.createElement("div");
+		bait.id = "ad-slot";
+		bait.className = "adsbox ad-banner ad-placement pub_300x250 text-ad";
+		bait.setAttribute("aria-hidden", "true");
+		bait.style.cssText =
+			"position:fixed;left:-9999px;top:0;width:16px;height:16px;pointer-events:none;opacity:0;";
+		document.body.appendChild(bait);
+		await new Promise((r) => window.setTimeout(r, 120));
+		const cs = window.getComputedStyle(bait);
+		domHidden =
+			!bait.isConnected ||
+			bait.offsetHeight === 0 ||
+			cs.display === "none" ||
+			cs.visibility === "hidden";
+	} catch {
+		domHidden = false;
+	} finally {
+		bait?.remove();
+	}
+
+	if (domHidden) {
+		return { blocked: true, method: "dom" };
+	}
+
+	const [adOk, googleOk] = await Promise.all([
+		probeHeadReachable(
+			"https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+			3000,
+		),
+		probeHeadReachable("https://www.google.com/generate_204", 3000),
+	]);
+	if (adOk === false && googleOk === true) {
+		return { blocked: true, method: "network" };
+	}
+
+	return { blocked: false, method: "none" };
 }
 
 async function estimateRefreshRate(): Promise<number> {
+	const standardHz = [
+		24, 30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240, 360,
+	];
 	return await new Promise<number>((resolve) => {
 		const times: number[] = [];
 		let rafId = 0;
+		let settled = false;
+		const finish = (hz: number) => {
+			if (settled) return;
+			settled = true;
+			window.cancelAnimationFrame(rafId);
+			resolve(hz);
+		};
 		const tick = (now: number) => {
 			times.push(now);
-			if (times.length >= 12) {
+			if (times.length >= 40) {
 				const diffs: number[] = [];
 				for (let i = 1; i < times.length; i++) {
 					diffs.push(times[i] - times[i - 1]);
 				}
 				diffs.sort((a, b) => a - b);
-				const median = diffs[Math.floor(diffs.length / 2)] || 16.67;
-				const rawHz = Math.round(1000 / median);
-				const snapped =
-					rawHz > 200
-						? 240
-						: rawHz > 150
-							? 165
-							: rawHz > 130
-								? 144
-								: rawHz > 105
-									? 120
-									: rawHz > 80
-										? 90
-										: rawHz > 52
-											? 60
-											: rawHz;
-				resolve(snapped);
+				const median = diffs[diffs.length >> 1] || 16.67;
+				const rawHz = 1000 / median;
+				const nearest = standardHz.reduce((best, cur) =>
+					Math.abs(cur - rawHz) < Math.abs(best - rawHz) ? cur : best,
+				);
+				finish(Math.abs(nearest - rawHz) < 4 ? nearest : Math.round(rawHz));
 				return;
 			}
 			rafId = window.requestAnimationFrame(tick);
 		};
 		rafId = window.requestAnimationFrame(tick);
 		window.setTimeout(() => {
-			window.cancelAnimationFrame(rafId);
-			resolve(60);
-		}, 600);
+			if (times.length >= 6) {
+				const diffs: number[] = [];
+				for (let i = 1; i < times.length; i++) {
+					diffs.push(times[i] - times[i - 1]);
+				}
+				diffs.sort((a, b) => a - b);
+				const rawHz = 1000 / (diffs[diffs.length >> 1] || 16.67);
+				const nearest = standardHz.reduce((best, cur) =>
+					Math.abs(cur - rawHz) < Math.abs(best - rawHz) ? cur : best,
+				);
+				finish(Math.abs(nearest - rawHz) < 4 ? nearest : Math.round(rawHz));
+			} else {
+				finish(60);
+			}
+		}, 2000);
 	});
+}
+
+function isPlatformMismatch(platform: string, os: string): boolean {
+	if (!platform || !os || /Harmony/i.test(os)) return false;
+	const want = /^Windows/i.test(os)
+		? /^Win/i
+		: /^macOS/i.test(os)
+			? /^Mac/i
+			: /^(iOS|iPadOS)/i.test(os)
+				? /^(iPhone|iPad|iPod|MacIntel)/i
+				: /^(Android|Linux|ChromeOS)/i.test(os)
+					? /Linux|Android|arm|aarch|X11|CrOS/i
+					: null;
+	return want ? !want.test(platform) : false;
+}
+
+function isGlVendorMismatch(vendor: string, rendererRaw: string): boolean {
+	const v = /^Google Inc\. \(([^)]+)\)/.exec(vendor || "");
+	const r = /^ANGLE \(([^,]+),/.exec(rendererRaw || "");
+	return Boolean(
+		v && r && v[1].trim().toLowerCase() !== r[1].trim().toLowerCase(),
+	);
 }
 
 function buildContradictions(params: {
@@ -1714,11 +1926,15 @@ function buildContradictions(params: {
 	timezone: string;
 	languages: readonly string[];
 	ua: string;
+	os: string;
 	browser: string;
 	engine: string;
+	webglVendor: string;
+	webglRendererRaw: string;
 	canvasRandomized: boolean;
+	canvasPixelNoised: boolean;
 	webrtc: WebRtcResult;
-	adBlocked: boolean;
+	adBlock: AdBlockProbeResult;
 	aiAgent: AiAgentDetection;
 }): ContradictionItem[] {
 	const {
@@ -1726,11 +1942,15 @@ function buildContradictions(params: {
 		timezone,
 		languages,
 		ua,
+		os,
 		browser,
 		engine,
+		webglVendor,
+		webglRendererRaw,
 		canvasRandomized,
+		canvasPixelNoised,
 		webrtc,
-		adBlocked,
+		adBlock,
 		aiAgent,
 	} = params;
 	const checks: ContradictionItem[] = [];
@@ -1810,6 +2030,24 @@ function buildContradictions(params: {
 		});
 	}
 
+	// 4.5 平台标识与显卡厂商一致性（对齐原版 platformOff / glVendorOff）
+	if (isPlatformMismatch(navigator.platform || "", os)) {
+		checks.push({
+			id: "platform-os-mismatch",
+			title: "系统标识与 navigator.platform 不一致",
+			detail: `UA 声称系统为 ${os}，但 navigator.platform 却是 ${navigator.platform}，多半开着 UA 切换器呢。`,
+			severity: "warn",
+		});
+	}
+	if (isGlVendorMismatch(webglVendor, webglRendererRaw)) {
+		checks.push({
+			id: "gl-vendor-mismatch",
+			title: "WebGL 厂商与渲染器名称打架",
+			detail: `显卡厂商报的是 ${webglVendor}，可渲染器里写的却是 ${webglRendererRaw}，疑似开启了显卡伪装。`,
+			severity: "warn",
+		});
+	}
+
 	// 5. WebRTC 泄露检测
 	if (
 		webrtc.publicIps.length > 0 &&
@@ -1830,8 +2068,9 @@ function buildContradictions(params: {
 		checks.push({
 			id: "canvas-noise",
 			title: "检测到 Canvas 指纹加噪保护",
-			detail:
-				"连续画两次 Canvas 居然得到了不一样的哈希，看来你很机灵地开了隐私防指纹盾呢。",
+			detail: canvasPixelNoised
+				? "纯色像素测试里被悄悄掺进了微小噪点，看来你开了 Brave / Firefox 隐私盾或防指纹扩展呢。"
+				: "连续画两次 Canvas 居然得到了不一样的哈希，看来你很机灵地开了隐私防指纹盾呢。",
 			severity: "info",
 		});
 	}
@@ -1847,12 +2086,14 @@ function buildContradictions(params: {
 	}
 
 	// 8. 广告拦截
-	if (adBlocked) {
+	if (adBlock.blocked) {
 		checks.push({
 			id: "adblock",
 			title: "检测到广告/追踪拦截器",
 			detail:
-				"诱饵广告元素被藏起来了，说明你很懂保护自己，装了广告拦截插件或自带拦截盾呢。",
+				adBlock.method === "dom"
+					? "诱饵广告元素被藏起来了，说明你很懂保护自己，装了广告拦截插件或自带拦截盾呢。"
+					: "Google 正常连通，但广告脚本请求被精准拦截了，说明你开着网络级广告拦截插件或去广告规则呢。",
 			severity: "info",
 		});
 	}
@@ -1874,24 +2115,47 @@ interface BatteryProbeResult {
 	supported: boolean;
 	charging: boolean;
 	levelPct: number;
+	isAcOnly: boolean;
 }
 
 async function probeBattery(): Promise<BatteryProbeResult> {
 	try {
 		const nav = navigator as Navigator & {
-			getBattery?: () => Promise<{ charging: boolean; level: number }>;
+			getBattery?: () => Promise<{
+				charging: boolean;
+				level: number;
+				chargingTime?: number;
+			}>;
 		};
 		if (typeof nav.getBattery !== "function") {
-			return { supported: false, charging: false, levelPct: 0 };
+			return {
+				supported: false,
+				charging: false,
+				levelPct: 0,
+				isAcOnly: false,
+			};
 		}
-		const b = await nav.getBattery();
+		const b = await Promise.race([
+			nav.getBattery(),
+			new Promise<null>((r) => window.setTimeout(() => r(null), 1500)),
+		]);
+		if (!b || !Number.isFinite(b.level)) {
+			return {
+				supported: false,
+				charging: false,
+				levelPct: 0,
+				isAcOnly: false,
+			};
+		}
+		const isAcOnly = b.level === 1 && b.charging && b.chargingTime === 0;
 		return {
 			supported: true,
 			charging: Boolean(b.charging),
-			levelPct: Math.round((b.level ?? 1) * 100),
+			levelPct: Math.round(b.level * 100),
+			isAcOnly,
 		};
 	} catch {
-		return { supported: false, charging: false, levelPct: 0 };
+		return { supported: false, charging: false, levelPct: 0, isAcOnly: false };
 	}
 }
 
@@ -2231,14 +2495,19 @@ function buildFurinaPortrait(params: {
 		},
 		{ text: "。偷偷装的字体也漏了点口风：" },
 	];
-	if (fonts.devFonts.length >= 2) {
+	if (fonts.jobHint.kind === "dev") {
 		p5.push({
-			text: `你可能平时会写代码（${fonts.devFonts.slice(0, 2).join("、")}）`,
+			text: `你可能写代码（${fonts.jobHint.matched.slice(0, 2).join("、")}）`,
 			highlight: true,
 		});
-	} else if (fonts.detected.length > 0) {
+	} else if (fonts.jobHint.kind === "design") {
 		p5.push({
-			text: `仅见常见系统字体（${fonts.detected.slice(0, 2).join("、")}）`,
+			text: `你可能做设计（${fonts.jobHint.matched.slice(0, 2).join("、")}）`,
+			highlight: true,
+		});
+	} else if (fonts.jobHint.kind === "office") {
+		p5.push({
+			text: `你在用 Microsoft Office（${fonts.jobHint.matched.slice(0, 2).join("、")}）`,
 			highlight: true,
 		});
 	} else {
@@ -2265,9 +2534,11 @@ function buildFurinaPortrait(params: {
 	];
 	if (battery.supported) {
 		p6.push({
-			text: battery.charging
-				? `插着电源（${battery.levelPct}%）`
-				: `正用电池（${battery.levelPct}%）`,
+			text: battery.isAcOnly
+				? "插着电源"
+				: battery.charging
+					? `插着电源（${battery.levelPct}%）`
+					: `正用电池（${battery.levelPct}%）`,
 			highlight: true,
 		});
 		p6.push({ text: "，" });
@@ -2338,21 +2609,29 @@ export async function runWhoAreYouScan(
 
 		const jsEngine = detectJsEngine();
 		const webgl = probeWebGl();
-		const fonts = probeFonts();
-		const adBlocked = detectAdBlocker();
 
-		const [hiOs, net, webrtc, canvasRes, audioHash, refreshHz, battery] =
-			await Promise.all([
-				probeHighEntropyOs(),
-				probeNetwork(),
-				probeWebRtc(),
-				probeCanvas(),
-				probeAudio(),
-				estimateRefreshRate(),
-				probeBattery(),
-			]);
+		const [
+			hiOs,
+			net,
+			webrtc,
+			canvasRes,
+			audioHash,
+			refreshHz,
+			battery,
+			adBlock,
+		] = await Promise.all([
+			probeHighEntropyOs(),
+			probeNetwork(),
+			probeWebRtc(),
+			probeCanvas(),
+			probeAudio(),
+			estimateRefreshRate(),
+			probeBattery(),
+			probeAdBlocker(),
+		]);
 
 		const { os, browser, deviceType } = parseBrowserAndOs(ua, hiOs);
+		const fonts = probeFonts(os);
 		const aiAgent = detectAiAgent(ua, hiOs.brands || []);
 
 		const webglHash = await sha256Short(webgl.hashInput, 10);
@@ -2455,11 +2734,15 @@ export async function runWhoAreYouScan(
 			timezone,
 			languages,
 			ua,
+			os,
 			browser,
 			engine: jsEngine.engine,
+			webglVendor: webgl.vendor,
+			webglRendererRaw: webgl.rendererRaw,
 			canvasRandomized: canvasRes.randomized,
+			canvasPixelNoised: canvasRes.pixelNoised,
 			webrtc,
-			adBlocked,
+			adBlock,
 			aiAgent,
 		});
 
@@ -2486,7 +2769,7 @@ export async function runWhoAreYouScan(
 			fonts,
 			colorScheme,
 			reducedMotion,
-			adBlocked,
+			adBlocked: adBlock.blocked,
 			canvasRandomized: canvasRes.randomized,
 			gpc: Boolean(gpc),
 			dnt: navigator.doNotTrack === "1",
@@ -2705,7 +2988,11 @@ export async function runWhoAreYouScan(
 				id: "adblock-item",
 				category: "preferences",
 				label: "广告拦截状态",
-				value: adBlocked ? "已拦截（检测到盾/插件）" : "未拦截",
+				value: adBlock.blocked
+					? adBlock.method === "dom"
+						? "已拦截（诱饵广告元素被隐藏）"
+						: "已拦截（广告脚本网络请求被阻断）"
+					: "未检测到",
 			},
 			{
 				id: "storage",
