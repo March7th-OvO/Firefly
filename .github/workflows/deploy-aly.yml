@@ -1,0 +1,37 @@
+name: Deploy to Aliyun (Self-Hosted)
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: furinafans-aly-self-hosted
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout (keep local caches)
+        uses: actions/checkout@v4
+        with:
+          clean: false
+
+      - name: Install dependencies (reuse local pnpm store & node_modules)
+        run: pnpm install --no-frozen-lockfile --prefer-offline
+
+      - name: Clean previous dist and build site
+        env:
+          NODE_OPTIONS: "--max-old-space-size=2560"
+        run: |
+          rm -rf dist
+          pnpm run build
+
+      - name: Publish timestamped release (keep last 5)
+        run: /var/www/firefly/publish.sh ./dist
